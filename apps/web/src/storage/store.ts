@@ -50,11 +50,16 @@ export interface Inspection {
   sent: PromptBreakdown | null;
   /** `answered`: a model wrote the reply. `no-reply`: the prompt was sent but no model answered. `not-sent`: it never left. */
   delivery: 'answered' | 'no-reply' | 'not-sent';
-  /** The second request, for memory extraction: the message plus this many related known memories. Null when not made. */
-  extractionRequest: { knownCount: number; tokens: number } | null;
+  /**
+   * The second request, for memory extraction: the message, and the stored memories sent with it.
+   * `tokens` is the estimated size of both together. Null when no such request is made. It is
+   * written before the request goes out, so it can name a request that was never completed.
+   */
+  extractionRequest: { known: { memoryId: string; text: string }[]; tokens: number } | null;
   trace: Trace;
   /** How memories were extracted from the user's message. */
-  extraction: 'model' | 'rules' | 'skipped';
+  /** How memories were extracted. `pending` is only seen if the turn was interrupted before learning finished. */
+  extraction: 'model' | 'rules' | 'skipped' | 'pending';
   /** Which embedder ranked the memories. */
   embedder: string;
 }

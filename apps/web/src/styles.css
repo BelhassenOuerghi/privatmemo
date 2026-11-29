@@ -1167,6 +1167,16 @@ button:disabled {
   text-align: right;
 }
 
+.sent-known {
+  padding: 8px 0 4px;
+  font-size: 13px;
+}
+
+.sent-known ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
 .sent-row {
   display: flex;
   justify-content: space-between;

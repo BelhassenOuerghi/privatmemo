@@ -105,11 +105,7 @@ export function relatedKnown(
     .filter(({ similarity }) => similarity >= minSimilarity)
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, MAX_KNOWN_FOR_EXTRACTION)
-    .map(({ memory }) => {
-      const known: KnownMemory = { id: memory.id, text: memory.text, type: memory.type };
-      if (memory.attribute) known.attribute = memory.attribute;
-      return known;
-    });
+    .map(({ memory }) => ({ id: memory.id, text: memory.text }));
 }
 
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
@@ -171,6 +167,19 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
           truncated: false,
         };
 
+  // What the learning step will send is decided here, before anything is stored, so that the
+  // record saved with the reply already names it. If the page is closed in between, the record
+  // says a request was made that may not have been, never the other way round.
+  const worthRemembering = salience(text).worthRemembering;
+  const known =
+    worthRemembering && outcome.kind === 'reply'
+      ? relatedKnown(queryVector, embedded.memories, embedder.calibration.related)
+      : null;
+  const extractionRequest: Inspection['extractionRequest'] = known && {
+    known: known.map((memory) => ({ memoryId: memory.id, text: memory.text })),
+    tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
+  };
+
   let inspection: Inspection = {
     used: ranked.map((item) => ({
       memoryId: item.memory.id,
@@ -185,9 +194,10 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     // The prompt left the browser whenever the request was posted, whether or not a model answered.
     sent: posted ? prompt.breakdown : null,
     delivery: outcome.kind === 'reply' ? 'answered' : posted ? 'no-reply' : 'not-sent',
-    extractionRequest: null,
+    extractionRequest,
     trace,
-    extraction: 'skipped',
+    // Until the learning step has finished, the record says so instead of claiming an outcome.
+    extraction: known ? 'pending' : 'skipped',
     embedder: embedder.id,
   };
 
@@ -209,17 +219,8 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   // 3. Learn.
   let candidates: MemoryCandidate[] = [];
   let extraction: Inspection['extraction'] = 'skipped';
-  let extractionRequest: Inspection['extractionRequest'] = null;
-  if (salience(text).worthRemembering) {
-    let viaModel: MemoryCandidate[] | null = null;
-    if (outcome.kind === 'reply') {
-      const known = relatedKnown(queryVector, embedded.memories, embedder.calibration.related);
-      extractionRequest = {
-        knownCount: known.length,
-        tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
-      };
-      viaModel = await api.extract(text, known);
-    }
+  if (worthRemembering) {
+    const viaModel = known ? await api.extract(text, known) : null;
     if (viaModel) {
       candidates = viaModel;
       extraction = 'model';
@@ -281,7 +282,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       }),
     ),
   ];
-  inspection = { ...inspection, saved, extraction, extractionRequest };
+  inspection = { ...inspection, saved, extraction };
 
   const finalReply: StoredMessage = reply
     ? { ...reply, inspection }

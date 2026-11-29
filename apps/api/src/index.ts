@@ -124,7 +124,7 @@ async function chat(request: Request, env: Env): Promise<Response> {
         type: 'meta',
         provider: stream.provider.name,
         providerLabel: stream.provider.label,
-        model: stream.provider.model,
+        model: stream.model,
       });
       try {
         for await (const text of stream.deltas) send({ type: 'delta', text });
@@ -159,12 +159,7 @@ async function extract(request: Request, env: Env): Promise<Response> {
   if (!allowance.allowed) return quotaRefused(allowance);
 
   const { message, known } = parsed.data;
-  const messages = buildExtractionMessages(
-    message,
-    known.map(({ id, text, type, attribute }) =>
-      attribute ? { id, text, type, attribute } : { id, text, type },
-    ),
-  );
+  const messages = buildExtractionMessages(message, known);
   const { result, failures } = await completeOnce(providers, messages, { maxTokens: 300, temperature: 0 });
   logFailures('extract', failures);
   if (!result) {

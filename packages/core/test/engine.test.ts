@@ -255,7 +255,7 @@ describe('buildPrompt', () => {
 describe('LLM extraction', () => {
   it('lists known memories with their ids', () => {
     const [system, user] = buildExtractionMessages('I moved to Berlin', [
-      { id: 'm1', text: 'Lives in Lisbon', type: 'fact', attribute: 'location' },
+      { id: 'm1', text: 'Lives in Lisbon' },
     ]);
     expect(system?.content).toContain('[m1] Lives in Lisbon');
     expect(user).toEqual({ role: 'user', content: 'I moved to Berlin' });

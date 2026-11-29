@@ -275,7 +275,7 @@ describe('what leaves the browser is recorded', () => {
 
     const result = await send('I want to learn the violin this year.');
     expect(api.extractCalls).toEqual([{ message: 'I want to learn the violin this year.', known: [] }]);
-    expect(result.reply.inspection?.extractionRequest).toEqual({ knownCount: 0, tokens: expect.any(Number) });
+    expect(result.reply.inspection?.extractionRequest).toEqual({ known: [], tokens: expect.any(Number) });
     expect(result.reply.inspection?.delivery).toBe('answered');
   });
 
@@ -292,7 +292,65 @@ describe('what leaves the browser is recorded', () => {
     const result = await send('I moved from Lisbon to Berlin last month.');
     const second = api.extractCalls[1] as { known: { text: string }[] };
     expect(second.known.map((k) => k.text)).toEqual(['Lives in Lisbon']);
-    expect(result.reply.inspection?.extractionRequest?.knownCount).toBe(1);
+    // The record names every memory that went with the request, by id and by text.
+    expect(result.reply.inspection?.extractionRequest?.known).toEqual([
+      { memoryId: expect.any(String), text: 'Lives in Lisbon' },
+    ]);
+  });
+
+  it('writes the extraction request into the stored record before the request is made', async () => {
+    let storedWhenAsked: unknown = 'extract was never called';
+    const store = new InMemoryStore();
+    const api = fakeApi({
+      chat: async () => reply,
+      extract: async () => {
+        // What a reload at this moment would find.
+        const saved = (await store.load()).messages.find((message) => message.role === 'assistant');
+        storedWhenAsked = saved?.inspection?.extractionRequest;
+        return [];
+      },
+    });
+    const { deps, send } = setup(api);
+    deps.store = store;
+    await send('I live in Lisbon.');
+    expect(storedWhenAsked).toEqual({ known: [], tokens: expect.any(Number) });
+  });
+
+  it('marks the stored record as unfinished until learning is done, so an interrupted turn does not claim an outcome', async () => {
+    const store = new InMemoryStore();
+    const api = fakeApi({
+      chat: async () => reply,
+      extract: async () => [{ text: 'Lives in Lisbon', type: 'fact', importance: 0.66 }],
+    });
+    const { deps, send } = setup(api);
+    deps.store = store;
+    // Learning fails after the extraction request has gone out.
+    store.saveMemories = async () => {
+      throw new Error('QuotaExceededError');
+    };
+    await expect(send('I live in Lisbon.')).rejects.toThrow('QuotaExceededError');
+
+    const saved = (await store.load()).messages.find((message) => message.role === 'assistant');
+    expect(saved?.inspection).toMatchObject({
+      extraction: 'pending',
+      extractionRequest: { known: [] },
+      saved: [],
+    });
+  });
+
+  it('sends the extractor only the id and the text of a known memory', async () => {
+    const api = fakeApi({
+      chat: async () => reply,
+      extract: async (message) =>
+        message === 'I live in Lisbon.'
+          ? [{ text: 'Lives in Lisbon', type: 'fact', importance: 0.66, attribute: 'location' }]
+          : [],
+    });
+    const { send } = setup(api);
+    await send('I live in Lisbon.');
+    await send('I moved from Lisbon to Berlin last month.');
+    const second = api.extractCalls[1] as { known: Record<string, unknown>[] };
+    expect(second.known).toEqual([{ id: expect.any(String), text: 'Lives in Lisbon' }]);
   });
 
   it('makes no extraction request for small talk', async () => {

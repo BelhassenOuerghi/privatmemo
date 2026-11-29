@@ -11,7 +11,8 @@ const MAX_PARSE_ATTEMPTS = 40;
 /** The only attributes that act as single-valued slots. Anything else a model invents is ignored. */
 const SLOT_ATTRIBUTES = new Set(['name', 'age', 'location', 'occupation', 'employer']);
 
-export type KnownMemory = Pick<Memory, 'id' | 'text' | 'type' | 'attribute'>;
+/** A stored memory as the extractor sees it: its id, so a new statement can say what it replaces, and its text. Nothing else is sent. */
+export type KnownMemory = Pick<Memory, 'id' | 'text'>;
 
 /** Builds the request that asks a language model to extract memories from one user message. */
 export function buildExtractionMessages(message: string, known: readonly KnownMemory[]): ChatMessage[] {
