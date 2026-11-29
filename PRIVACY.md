@@ -40,7 +40,7 @@ The Worker logs errors with the request path and the error message, and provider
 
 To find memories by meaning, the app runs a small sentence-embedding model in your browser. The model and its runtime, about 36 MiB together, are downloaded once from this site itself, not from a model hub, and each file is checked against a pinned checksum before it is used. Your text is not sent anywhere to be embedded.
 
-The download starts when you begin using the app, and is skipped when your browser asks sites to save data. Without the model the app finds memories by matching words, and its "How it works" page says which of the two is in use.
+The download starts when you begin using the app, and is skipped when your browser asks sites to save data. Without the model, and for a message in a script the model cannot read, the app finds memories by matching words. Its "How it works" page says which of the two is in use, and the Inspector says it for every reply.
 
 ## What the page can connect to
 
