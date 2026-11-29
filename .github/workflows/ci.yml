@@ -51,6 +51,16 @@ jobs:
       - name: Fetch the embedding model
         run: pnpm fetch-model
 
+      # The public dataset the benchmark runs on: also pinned, checked and cached, never committed.
+      - name: Restore the benchmark data
+        uses: actions/cache@v6
+        with:
+          path: apps/web/benchmark/data
+          key: benchmark-data-${{ hashFiles('apps/web/benchmark/data.manifest.json') }}
+
+      - name: Fetch the benchmark data
+        run: pnpm fetch-benchmark-data
+
       - name: Test with coverage
         run: pnpm coverage
 
@@ -128,3 +138,45 @@ jobs:
           path: e2e/test-results/
           if-no-files-found: ignore
           retention-days: 7
+
+  benchmark:
+    name: Benchmark results
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore the embedding model
+        uses: actions/cache@v6
+        with:
+          path: apps/web/public/models
+          key: embedding-model-${{ hashFiles('apps/web/model.manifest.json') }}
+
+      - name: Fetch the embedding model
+        run: pnpm fetch-model
+
+      - name: Restore the benchmark data
+        uses: actions/cache@v6
+        with:
+          path: apps/web/benchmark/data
+          key: benchmark-data-${{ hashFiles('apps/web/benchmark/data.manifest.json') }}
+
+      - name: Fetch the benchmark data
+        run: pnpm fetch-benchmark-data
+
+      # The results are generated from the data, the model and the code. Running the benchmark here
+      # means the committed results can never drift from what those three produce.
+      - name: Run the benchmark and check that the committed results are up to date
+        run: pnpm benchmark && git diff --exit-code -- apps/web/benchmark/RESULTS.md

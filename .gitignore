@@ -10,6 +10,9 @@ playwright-report/
 # the embedding model: downloaded and verified by `pnpm fetch-model`, never committed
 apps/web/public/models/
 
+# benchmark data: public datasets, downloaded and verified by `pnpm fetch-benchmark-data`, never committed
+apps/web/benchmark/data/
+
 # secrets: never commit these
 .env
 .env.*

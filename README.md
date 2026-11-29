@@ -17,12 +17,12 @@ It is free, open source and non-commercial, and it is designed to run entirely o
 
 This file only claims what is merged.
 
-| Stage             | What it delivers                                                                                                       | Status                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                  |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Planned ([#9](../../issues/9))                           |
-| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                                               | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
-| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                         |
+| Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                      |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns: built, with [results](apps/web/benchmark/RESULTS.md). The app's extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider |
+| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                                               | Planned ([#10](../../issues/10), [#11](../../issues/11))                                                                                                                                     |
+| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                             |
 
 One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 
@@ -70,6 +70,16 @@ Relevance comes from a sentence-embedding model, [all-MiniLM-L6-v2](https://hugg
 - **Cut-offs set by rule, and reported with their limits.** How similar is "relevant", "related" or "the same statement" differs per embedder. For the model, the three cut-offs are chosen by stated rules on a small labelled set, and CI regenerates [`calibration/REPORT.md`](apps/web/calibration/REPORT.md) on every change. The report says how firm each choice is, and what the model cannot do: it scores "Has a meeting on Monday" and "Has a meeting on Tuesday" at 0.94, so it is not trusted to decide that two statements are the same.
 - **English, and kept to it.** The model reads English. In a script it cannot read, every unrelated memory would pass as relevant, so a message that is mostly in another script is matched by words instead, and the extractor is asked to write what it stores in English. That keeps recall from going wrong; it does not make it work. For a message in another language the app recalls little, and the rules that decide what is worth remembering are English too, so it learns little from one.
 
+### What the benchmark says so far
+
+The first part of the benchmark is in: retrieval over the raw turns of [LoCoMo](https://github.com/snap-research/locomo), ten long conversations with close to two thousand questions that each name the turns holding their answer. The full [results](apps/web/benchmark/RESULTS.md) are regenerated by CI on every change. In short:
+
+- **Plain word matching (BM25) retrieves better than the sentence model the app uses**, by more than the noise between conversations, at the top 4 the app itself takes and at the top 10. Combining the two is not distinguishable from BM25 alone at those cuts; it is worse at the very top and better when fifty turns are taken.
+- That is the opposite of the project's own calibration, where the model finds memories that share no word with the message and word matching finds almost none. LoCoMo's questions reuse the wording of the turn that answers them. Real use has both kinds of question, so recall should not rest on the model alone ([#28](../../issues/28)).
+- **The recency term of the app's ranking formula costs a great deal on this data**, where an answer is as likely to be in an old turn as in a recent one. That is a reason to learn the weights instead of setting them by hand ([#11](../../issues/11)).
+- One choice was made after seeing results, and the report says so: each turn is searched with its speaker's name in front, as is usual for dialogue. With the bare text the sentence model does worse against BM25, not better.
+- What it does not say yet: how the app's extracted memories compare with raw turns, and whether a model then answers correctly. Both need a model provider and are the rest of this stage.
+
 ### What is hand-set, and will be measured
 
 The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. The similarity cut-offs are fitted on a small hand-written set with no held-out split. Stages 2 and 3 exist to measure and replace them.
@@ -98,6 +108,7 @@ It works with no keys and without the model: replies are scripted, memories are 
 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
+pnpm fetch-benchmark-data && pnpm benchmark   # rerun the retrieval benchmark (about four minutes)
 pnpm e2e            # browser tests against the built app (see e2e/README.md)
 ```
 

@@ -15,6 +15,7 @@ The PrivatMemo web app. A single-page React app, built with Vite, that keeps all
 | `src/components/`                                | The Memory Inspector, the shell with navigation and the guided tour                                                                                                         |
 | `src/embedding/`                                 | The sentence model: verified download, encoder (tokenizer, ONNX Runtime on WebAssembly, pooling), the worker it runs in, and the switch between the model and word matching |
 | `calibration/`                                   | The labelled sentences, the rules that choose the similarity cut-offs, and the report they produce (`pnpm calibrate`)                                                       |
+| `benchmark/`                                     | The retrieval benchmark on a public dataset: loader, retrieval methods, metrics with bootstrap intervals, and the results they produce (`pnpm benchmark`)                   |
 | `model.manifest.json`, `scripts/fetch-model.mjs` | The pinned model files with their checksums, and the script that downloads and verifies them                                                                                |
 | `public/_headers`                                | Security headers, including the Content-Security-Policy                                                                                                                     |
 
@@ -33,6 +34,8 @@ pnpm --filter @privatmemo/web dev       # http://localhost:5173, proxies /api to
 pnpm --filter @privatmemo/web build     # output in dist/, served by the Worker in production
 pnpm fetch-model                        # the sentence model, into public/models/ (not committed)
 pnpm calibrate                          # measure both embedders and rewrite calibration/REPORT.md
+pnpm fetch-benchmark-data               # the benchmark dataset, into benchmark/data/ (not committed)
+pnpm benchmark                          # run the retrieval benchmark and rewrite benchmark/RESULTS.md
 ```
 
 Fonts come from `@fontsource-variable/*` packages and are bundled, so the page loads nothing from a font service. Assets are never inlined as `data:` URIs, because the Content-Security-Policy only allows fonts from the app's own origin.
