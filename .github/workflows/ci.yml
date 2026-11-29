@@ -54,6 +54,11 @@ jobs:
       - name: Test with coverage
         run: pnpm coverage
 
+      # The calibration report is generated from the labelled sentences and the model. Regenerating it
+      # here means the committed report can never drift from what the code, the data and the model give.
+      - name: Check that the calibration report is up to date
+        run: pnpm calibrate && git diff --exit-code -- apps/web/calibration/REPORT.md
+
       - name: Build
         run: pnpm build
 
