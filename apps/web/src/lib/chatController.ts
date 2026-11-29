@@ -1,0 +1,300 @@
+/**
+ * The loop behind every message: recall, reply, learn.
+ *
+ * 1. Recall: embed the message and rank what is already known.
+ * 2. Reply: send the persona, the recalled memories and recent turns to the
+ *    model. If no model can be reached, write a scripted reply instead.
+ * 3. Learn: extract memories from the message and reconcile them with what is
+ *    known (add, reinforce or replace).
+ *
+ * Every step is recorded in an `Inspection` stored with the reply, which is
+ * what the Memory Inspector shows. Anything that leaves the browser is
+ * recorded there: the prompt for the reply, and the extraction request.
+ */
+import {
+  buildPrompt,
+  cosine,
+  demoReply,
+  type Embedder,
+  estimateTokens,
+  extractCandidates,
+  type KnownMemory,
+  type Memory,
+  type MemoryCandidate,
+  markRecalled,
+  type Persona,
+  reconcile,
+  retrieve,
+  salience,
+} from '@privatmemo/core';
+import type { AppStore, Inspection, SavedMemory, StoredMessage, Trace } from '../storage/store';
+import type { ApiClient, ChatOutcome } from './api';
+
+export interface ChatDeps {
+  store: AppStore;
+  api: ApiClient;
+  embedder: Embedder;
+  now: () => number;
+  newId: () => string;
+}
+
+export interface SendInput {
+  text: string;
+  companion: Persona;
+  userName: string;
+  /** Earlier messages with this companion, oldest first. */
+  history: readonly StoredMessage[];
+  /** Every memory, including replaced ones. */
+  memories: readonly Memory[];
+  /** Called with the reply text so far while the model is writing. */
+  onDelta?: (textSoFar: string) => void;
+}
+
+export interface SendResult {
+  userMessage: StoredMessage;
+  reply: StoredMessage;
+  /** The memories this turn added or changed: re-embedded, recalled, added, replaced or reinforced. */
+  changedMemories: Memory[];
+  /** The full memory list after this turn, as computed from the list that was passed in. */
+  memories: Memory[];
+  /** Set when the model could not be used, so the UI can explain why. */
+  unavailable?: Extract<ChatOutcome, { kind: 'unavailable' }>;
+}
+
+/** Only memories at least this similar to the message are offered to the extractor as candidates for replacement. */
+const MIN_SIMILARITY_FOR_EXTRACTION = 0.2;
+const MAX_KNOWN_FOR_EXTRACTION = 8;
+
+/** Gives every active memory a vector from the current embedder, re-embedding ones made by another. */
+export async function ensureEmbedded(
+  embedder: Embedder,
+  memories: readonly Memory[],
+): Promise<{ memories: Memory[]; changed: Memory[] }> {
+  const stale = memories.filter((m) => m.status === 'active' && m.embedding?.model !== embedder.id);
+  if (stale.length === 0) return { memories: [...memories], changed: [] };
+
+  const vectors = await embedder.embed(stale.map((m) => m.text));
+  const updated = new Map<string, Memory>();
+  stale.forEach((memory, index) => {
+    const vector = vectors[index];
+    if (vector) updated.set(memory.id, { ...memory, embedding: { model: embedder.id, vector } });
+  });
+  return {
+    memories: memories.map((memory) => updated.get(memory.id) ?? memory),
+    changed: [...updated.values()],
+  };
+}
+
+/**
+ * The known memories that go to the extractor with the message, so it can say
+ * "this replaces that". Only memories related to the message are sent: an
+ * unrelated memory cannot be contradicted by it, and has no reason to leave
+ * the browser.
+ */
+export function relatedKnown(queryVector: readonly number[], memories: readonly Memory[]): KnownMemory[] {
+  return memories
+    .filter((memory) => memory.status === 'active' && memory.embedding)
+    .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
+    .filter(({ similarity }) => similarity >= MIN_SIMILARITY_FOR_EXTRACTION)
+    .sort((a, b) => b.similarity - a.similarity)
+    .slice(0, MAX_KNOWN_FOR_EXTRACTION)
+    .map(({ memory }) => {
+      const known: KnownMemory = { id: memory.id, text: memory.text, type: memory.type };
+      if (memory.attribute) known.attribute = memory.attribute;
+      return known;
+    });
+}
+
+export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
+  const { store, api, embedder } = deps;
+  const startedAt = deps.now();
+  const text = input.text.trim();
+  const companionId = input.companion.id;
+
+  const userMessage: StoredMessage = {
+    id: deps.newId(),
+    companionId,
+    role: 'user',
+    text,
+    createdAt: startedAt,
+  };
+  await store.saveMessage(userMessage);
+
+  // 1. Recall.
+  const embedded = await ensureEmbedded(embedder, input.memories);
+  const [queryVector = []] = await embedder.embed([text]);
+  const ranked = retrieve(queryVector, embedded.memories, { now: startedAt, model: embedder.id });
+
+  // 2. Reply.
+  const prompt = buildPrompt({
+    persona: input.companion,
+    userName: input.userName,
+    memories: ranked.map((item) => item.memory),
+    history: input.history.map((message) => ({ role: message.role, content: message.text })),
+    userMessage: text,
+  });
+  const outcome = await api.chat(prompt.messages, input.onDelta);
+  // Taken as soon as the stream ends, so "reply time" does not include memory extraction.
+  const repliedAt = deps.now();
+  const posted = outcome.kind === 'reply' || outcome.posted;
+
+  const trace: Trace =
+    outcome.kind === 'reply'
+      ? {
+          provider: outcome.provider,
+          providerLabel: outcome.providerLabel,
+          model: outcome.model,
+          latencyMs: repliedAt - startedAt,
+          promptTokens: outcome.usage?.promptTokens ?? prompt.breakdown.totalTokens,
+          completionTokens: outcome.usage?.completionTokens ?? estimateTokens(outcome.text),
+          tokensEstimated: !outcome.usage,
+          truncated: outcome.truncated,
+        }
+      : {
+          provider: 'scripted',
+          providerLabel: 'Scripted reply (no model)',
+          latencyMs: repliedAt - startedAt,
+          promptTokens: 0,
+          completionTokens: 0,
+          tokensEstimated: false,
+          truncated: false,
+        };
+
+  let inspection: Inspection = {
+    used: ranked.map((item) => ({
+      memoryId: item.memory.id,
+      text: item.memory.text,
+      type: item.memory.type,
+      relevance: item.relevance,
+      recency: item.recency,
+      importance: item.importance,
+      score: item.score,
+    })),
+    saved: [],
+    // The prompt left the browser whenever the request was posted, whether or not a model answered.
+    sent: posted ? prompt.breakdown : null,
+    delivery: outcome.kind === 'reply' ? 'answered' : posted ? 'no-reply' : 'not-sent',
+    extractionRequest: null,
+    trace,
+    extraction: 'skipped',
+    embedder: embedder.id,
+  };
+
+  // A reply written by a model is saved before learning starts, so a reload or a
+  // failure during extraction cannot lose a reply that is already on screen.
+  let reply: StoredMessage | null = null;
+  if (outcome.kind === 'reply') {
+    reply = {
+      id: deps.newId(),
+      companionId,
+      role: 'assistant',
+      text: outcome.text,
+      createdAt: repliedAt,
+      inspection,
+    };
+    await store.saveMessage(reply);
+  }
+
+  // 3. Learn.
+  let candidates: MemoryCandidate[] = [];
+  let extraction: Inspection['extraction'] = 'skipped';
+  let extractionRequest: Inspection['extractionRequest'] = null;
+  if (salience(text).worthRemembering) {
+    let viaModel: MemoryCandidate[] | null = null;
+    if (outcome.kind === 'reply') {
+      const known = relatedKnown(queryVector, embedded.memories);
+      extractionRequest = {
+        knownCount: known.length,
+        tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
+      };
+      viaModel = await api.extract(text, known);
+    }
+    if (viaModel) {
+      candidates = viaModel;
+      extraction = 'model';
+    } else {
+      candidates = extractCandidates(text);
+      extraction = 'rules';
+    }
+  }
+  const candidateVectors = candidates.length > 0 ? await embedder.embed(candidates.map((c) => c.text)) : [];
+  const learned = reconcile(
+    embedded.memories,
+    candidates.map((cand, index) => {
+      const vector = candidateVectors[index];
+      return vector ? { ...cand, embedding: { model: embedder.id, vector } } : cand;
+    }),
+    { now: startedAt, companionId, messageId: userMessage.id, newId: deps.newId },
+  );
+
+  // Recalled memories get their statistics updated, unless this turn replaced them.
+  const recalled = new Map(
+    markRecalled(
+      ranked.map((item) => item.memory),
+      startedAt,
+    ).map((memory) => [memory.id, memory]),
+  );
+  const memories = learned.memories.map((memory) => {
+    const bumped = recalled.get(memory.id);
+    return bumped && memory.status === 'active'
+      ? { ...memory, recallCount: bumped.recallCount, lastRecalledAt: startedAt }
+      : memory;
+  });
+
+  const replacedByNewId = new Map(learned.replaced.map(({ old, by }) => [by.id, old]));
+  const saved: SavedMemory[] = [
+    ...learned.added.map((memory): SavedMemory => {
+      const old = replacedByNewId.get(memory.id);
+      return old
+        ? {
+            memoryId: memory.id,
+            text: memory.text,
+            type: memory.type,
+            change: 'replaced',
+            replacedText: old.text,
+          }
+        : { memoryId: memory.id, text: memory.text, type: memory.type, change: 'new' };
+    }),
+    ...learned.reinforced.map(
+      (memory): SavedMemory => ({
+        memoryId: memory.id,
+        text: memory.text,
+        type: memory.type,
+        change: 'reinforced',
+      }),
+    ),
+  ];
+  inspection = { ...inspection, saved, extraction, extractionRequest };
+
+  const finalReply: StoredMessage = reply
+    ? { ...reply, inspection }
+    : {
+        id: deps.newId(),
+        companionId,
+        role: 'assistant',
+        // With no model, the reply itself reports what the memory system did.
+        text: demoReply({
+          userName: input.userName,
+          saved: learned.added.map((memory) => memory.text),
+          used: ranked.map((item) => item.memory.text),
+        }),
+        createdAt: deps.now(),
+        inspection,
+      };
+
+  // Persist only what changed.
+  const changedIds = new Set<string>([
+    ...embedded.changed.map((memory) => memory.id),
+    ...ranked.map((item) => item.memory.id),
+    ...learned.added.map((memory) => memory.id),
+    ...learned.replaced.map(({ old }) => old.id),
+    ...learned.reinforced.map((memory) => memory.id),
+  ]);
+  const changedMemories = memories.filter((memory) => changedIds.has(memory.id));
+  await store.saveMemories(changedMemories);
+  await store.saveMessage(finalReply);
+
+  const result: SendResult = { userMessage, reply: finalReply, changedMemories, memories };
+  if (outcome.kind === 'unavailable') result.unavailable = outcome;
+  return result;
+}
