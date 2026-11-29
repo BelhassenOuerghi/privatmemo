@@ -17,8 +17,8 @@ The PrivatMemo web app. A single-page React app, built with Vite, that keeps all
 ## Rules this app keeps
 
 - **Nothing behind `AppStore` talks to a server.** The only network calls are in `src/lib/api.ts`, and they go to the app's own origin.
-- **Everything that leaves the browser is recorded** in the reply's `Inspection` and shown in the Memory Inspector.
-- **Actions that change stored data wait** while a reply is being written, so a reply cannot be written into data that changed underneath it.
+- **What leaves the browser is recorded with the reply.** The reply's `Inspection` holds the memories used, the memories sent for extraction, the size of each part of the request and which model answered. It is written before the extraction request is made, and the Memory Inspector shows it.
+- **Within one tab, actions that change stored data are disabled while a reply is being written**, so a reply cannot be written into data that changed underneath it. Two open tabs are not coordinated yet ([#21](../../../../issues/21)).
 - **No claim without code.** Planned features carry a "Planned" tag, illustrations are labelled as examples, and no benchmark number is shown before it is measured.
 
 ## Development

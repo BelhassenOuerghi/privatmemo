@@ -5,20 +5,20 @@ This page describes what the code does. It is not legal advice, and it does not 
 ## The short version
 
 - Your memories and conversations are stored in your browser. This project has no database of them.
-- To write a reply, your message is sent to a language-model provider, together with the few memories chosen for it and the most recent turns. A message that looks worth remembering is sent a second time, with closely related memories, so a model can extract what to remember. The Memory Inspector shows both for every reply.
+- To write a reply, your message is sent to a language-model provider, together with your first name, the few memories chosen for it and the most recent turns. Most messages in which you say something about yourself are then sent a second time, with up to eight stored memories that look related, so a model can extract what to remember. For every reply, the Memory Inspector names the memories that were sent and shows the size of each part.
 - There is no account. No email address or password is collected.
 
 PrivatMemo does **not** claim that nothing leaves your device. In the standard mode described here, each message does. A mode where the model runs in the browser and nothing leaves it is planned, and is labelled as planned wherever it is mentioned.
 
 ## Where each thing goes
 
-| Data                                                                                                              | Where it is stored                                  | Who else sees it                                                                                                                                              |
-| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Your first name, companions, conversations, memories                                                              | IndexedDB in your browser                           | Nobody, until you send a message (next rows)                                                                                                                  |
-| The prompt for one reply: companion description, the memories chosen for this message, recent turns, your message | Not stored by this project                          | The model provider that writes the reply, under that provider's own terms                                                                                     |
-| The extraction request: your message again, and at most eight memories that are closely related to it             | Not stored by this project                          | The same kind of model provider. It is only made when a model wrote the reply and the message looks worth remembering. Unrelated memories are never included. |
-| Your network (IP) address                                                                                         | Not stored                                          | The hosting service (Cloudflare), as with any website                                                                                                         |
-| A daily request counter                                                                                           | A Cloudflare Durable Object, deleted after two days | Nobody else. See below.                                                                                                                                       |
+| Data                                                                                                                                     | Where it is stored                                                   | Who else sees it                                                                                                                                                                                                                                                                                                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your first name, companions, conversations, memories, and the Inspector record of each reply                                             | IndexedDB in your browser                                            | Nobody, except for the parts that are sent when you send a message (next rows)                                                                                                                                                                                                                                                                     |
+| The prompt for one reply: the companion's description, your first name, the memories chosen for this message, recent turns, your message | Not stored by this project                                           | The model provider that writes the reply, under that provider's own terms                                                                                                                                                                                                                                                                          |
+| The extraction request: your message again, and up to eight stored memories that the similarity measure scores as related to it          | Not stored by this project                                           | A model provider, as above. The request is made when a model wrote the reply and the message passes a simple check for saying something about you. The similarity measure currently matches words and spelling, not meaning, so a memory that only shares a word with your message can be included. The Inspector names each memory that was sent. |
+| Your network (IP) address                                                                                                                | Not stored                                                           | The hosting service (Cloudflare), as with any website                                                                                                                                                                                                                                                                                              |
+| A daily request counter                                                                                                                  | A Cloudflare Durable Object, deleted two days after it is first used | Nobody else. See below.                                                                                                                                                                                                                                                                                                                            |
 
 ### The request counter
 
@@ -26,7 +26,9 @@ To share a free budget fairly, the server counts requests per visitor per day. A
 
 ## Model providers
 
-Replies are written by one of these, tried in this order: Groq, Cloudflare Workers AI, OpenRouter. Which one answered is shown in the Inspector for every reply. Some of these companies are based in the United States. What they log or retain is governed by their terms, not by this project.
+Replies are written by one of these, tried in this order: Groq, Cloudflare Workers AI, OpenRouter. Some of these companies are based in the United States. What they log or retain is governed by their terms, not by this project.
+
+OpenRouter is a router. With the default setting it chooses one of its free models and forwards the prompt to the company that hosts that model, so the prompt reaches OpenRouter and a model host of its choosing. For every reply the Inspector shows which provider answered and the model name that provider reported.
 
 When no provider is configured, the server refuses the request and the reply is scripted in your browser. The Inspector then says that the prompt was sent to the PrivatMemo server but no model answered. When the server cannot be reached at all, it says that nothing was sent.
 
@@ -40,13 +42,14 @@ The site sends a Content-Security-Policy with `connect-src 'self'`. Your browser
 
 ## Your controls
 
-- **See it:** the Memory page lists everything that is stored.
-- **Correct it:** telling a companion something new replaces what it contradicts.
-- **Delete it:** "Forget" removes one memory; "Erase everything on this device" removes your profile, conversations and memories.
-- **Take it with you:** "Download my memory" saves everything as one JSON file, which can be imported on another device.
+- **See it:** the Memory page lists every memory. Conversations are in the chat, and the Inspector shows what was recorded for each reply.
+- **Correct it:** a new statement replaces a stored memory when it gives a new value for the same thing (a new city replaces the old one), when it is the exact denial of it, or when the model that extracts memories says it replaces it. Other contradictions are stored side by side, and you can delete the one that is out of date.
+- **Delete it:** "Forget" deletes one memory, so it is no longer recalled. The conversation it came from and the Inspector records of earlier replies keep their text, and recent turns of a conversation are still sent with new messages. "Erase everything on this device" removes your profile, conversations, Inspector records and memories.
+- **Take it with you:** "Download my memory" saves your name, your companions, your memories and the text of your conversations as one JSON file, which can be imported on another device. Inspector records are not part of the file.
 
 ## Limits you should know about
 
 - Browsers can clear a site's storage, for example when the device is low on space or after a long time without a visit. Download your memory if it matters to you.
 - Anyone with access to your browser profile can read what is stored there.
 - The export file is plain JSON. Treat it like any other file that contains personal notes.
+- PrivatMemo is built for one open tab. With two tabs open in the same browser, an action in one, including "Erase everything", can be partly undone by a reply that is being written in the other ([#21](../../issues/21)).

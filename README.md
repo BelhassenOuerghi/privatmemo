@@ -17,19 +17,19 @@ It is free, open source and non-commercial, and it is designed to run entirely o
 
 This file only claims what is merged.
 
-| Stage             | What it delivers                                                                  | Status                                                   |
-| ----------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| 1. Live demo      | Memory engine, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                  |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                         | Planned ([#9](../../issues/9))                           |
-| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser          | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
-| 4. Extras         | Memory map, consolidation, a fully on-device private mode                         | Planned ([#12](../../issues/12))                         |
+| Stage             | What it delivers                                                                               | Status                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| 1. Live demo      | Memory engine, edge API with provider fallback, web app with the Memory Inspector              | Built, not yet deployed                                  |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                      | Planned ([#9](../../issues/9))                           |
+| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                       | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
+| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet. | Planned ([#12](../../issues/12))                         |
 
 Two things are still open inside Stage 1:
 
 - **Deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 - **Semantic embeddings** ([#6](../../issues/6)). Recall currently uses a lexical embedder that matches words and spelling, not meaning.
 
-What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser, with a script that is not yet part of this repository ([#22](../../issues/22)). Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
 
 ## How it works
 
@@ -55,10 +55,10 @@ flowchart LR
 Every message goes through the same loop:
 
 1. **Recall.** The message is embedded in the browser and the stored memories are ranked: `score = 0.5 × relevance + 0.2 × recency + 0.3 × importance`. A memory below a relevance threshold is not eligible, however recent or important it is.
-2. **Reply.** The companion's description, the recalled memories and the recent turns are sent to the Worker, which forwards them to the first model provider that starts writing. If none can be reached, the browser writes a scripted reply and says so.
-3. **Learn.** If the message looks worth remembering, memories are extracted from it: by a model when one is available (a second request, carrying the message and at most eight closely related memories), otherwise by rules in the browser. The result is reconciled with what is known: a repeat reinforces a memory, a contradiction replaces it (the old one is kept, marked as replaced), and anything else is added.
+2. **Reply.** The companion's description, the user's first name, the recalled memories and the recent turns are sent to the Worker, which forwards them to the first model provider that starts writing. If none can be reached, the browser writes a scripted reply and says so.
+3. **Learn.** If the message passes a simple check for saying something about the user, memories are extracted from it: by a model when one is available (a second request, carrying the message and at most eight stored memories that look related to it), otherwise by rules in the browser. The result is reconciled with what is known. A repeat reinforces a memory. A new value for the same slot (a new city), an exact denial, or a replacement the model flags replaces the old memory, which is kept and marked as replaced. Anything else is added, so some contradictions end up stored side by side.
 
-Each step is recorded with the reply. That record is what the Memory Inspector shows, including everything that left the browser.
+Each step is recorded with the reply. That record is what the Memory Inspector shows: the memories used, the memories sent for extraction, the size of each part of what was sent, and which model answered.
 
 ### What is hand-set, and will be measured
 
@@ -66,17 +66,17 @@ The scoring weights, the salience gate that decides whether a message is worth e
 
 ## Privacy
 
-|                                 | Where it goes                                                                                                                                                                                                                                            |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Your memories and conversations | Nowhere. They are stored in your browser.                                                                                                                                                                                                                |
-| Each message you send           | To a model provider, with the few memories chosen for it and the recent turns, to write the reply. A message that looks worth remembering is sent once more, with closely related memories, to extract what to remember. This project stores none of it. |
-| An account                      | There is none. No email address or password is collected.                                                                                                                                                                                                |
+|                                 | Where it goes                                                                                                                                                                                                                                                                                       |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your memories and conversations | Nowhere. They are stored in your browser.                                                                                                                                                                                                                                                           |
+| Each message you send           | To a model provider, with your first name, the few memories chosen for it and the recent turns, to write the reply. Most messages that say something about you are sent once more, with up to eight stored memories that look related, to extract what to remember. This project stores none of it. |
+| An account                      | There is none. No email address or password is collected.                                                                                                                                                                                                                                           |
 
 PrivatMemo does not claim that nothing leaves your device: in the standard mode each message does. The page is served with a Content-Security-Policy that only allows connections to its own origin, and fonts are bundled, so the browser itself blocks any other destination. The full description is in [PRIVACY.md](PRIVACY.md).
 
 ## Run it locally
 
-Requires Node 22 or later and pnpm.
+Requires Node 22.12 or later (CI uses 24) and pnpm.
 
 ```bash
 pnpm install
@@ -93,13 +93,16 @@ pnpm check          # lint, typecheck, tests with coverage, build
 
 The whole app is one Cloudflare Worker on the free plan.
 
+1. Choose a provider and set its model id in `apps/api/wrangler.jsonc`. A provider is only used when both its key and its model id are set, and `GROQ_MODEL` is empty by default.
+2. Deploy, then store the key as a secret:
+
 ```bash
 pnpm build
 pnpm --filter @privatmemo/api run deploy
 pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY   # or another provider's key
 ```
 
-Set the model ids in `apps/api/wrangler.jsonc`; a provider is only used when both its key and its model id are set. After that, a merge to `main` deploys automatically once the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy job reports that it is not configured and stops.
+After that, a push to `main` deploys automatically once CI has passed, provided the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy job reports that it is not configured and stops.
 
 ## Repository layout
 
