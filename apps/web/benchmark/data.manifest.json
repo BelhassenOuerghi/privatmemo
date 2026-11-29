@@ -1,0 +1,16 @@
+{
+  "name": "locomo",
+  "title": "LoCoMo: Evaluating Very Long-Term Conversational Memory of LLM Agents",
+  "authors": "Maharana, Lee, Tulyakov, Bansal, Barbieri, Fang (2024)",
+  "homepage": "https://github.com/snap-research/locomo",
+  "licence": "CC BY-NC 4.0",
+  "revision": "3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376",
+  "files": [
+    {
+      "path": "locomo10.json",
+      "url": "https://raw.githubusercontent.com/snap-research/locomo/3eb6f2c585f5e1699204e3c3bdf7adc5c28cb376/data/locomo10.json",
+      "bytes": 2805274,
+      "sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4"
+    }
+  ]
+}
