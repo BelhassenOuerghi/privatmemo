@@ -105,3 +105,41 @@ test('keeps working by matching words when the model file is not there', async (
   await expect(inspector(page).locator('.insp-item:not(.is-saved)')).toContainText('Lives in Lisbon');
   await expect(inspector(page)).toContainText('Memories were found by matching words');
 });
+
+test.describe('when the model is fetched', () => {
+  const modelRequests = (page: import('@playwright/test').Page) => {
+    const seen: string[] = [];
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path.startsWith('/models/') || path.endsWith('.wasm') || /\/worker-/.test(path)) seen.push(path);
+    });
+    return seen;
+  };
+
+  test('not on the landing page and not while signing up, only once the app is open', async ({ page }) => {
+    const seen = modelRequests(page);
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Start free' }).first().click();
+    await page.getByLabel('First name').fill('Alex');
+    await page.waitForLoadState('networkidle');
+    expect(seen).toEqual([]);
+
+    await page.getByRole('button', { name: /^Start talking to/ }).click();
+    await expect(page.getByLabel('Message')).toBeVisible();
+    await expect.poll(() => seen.some((path) => path.startsWith('/models/'))).toBe(true);
+  });
+
+  test('not for a returning visitor who only opens the landing page', async ({ page }) => {
+    await start(page);
+    // Come back later, to the start page, with the profile still stored.
+    const returning = await page.context().newPage();
+    const seen = modelRequests(returning);
+    await returning.goto('/');
+    await returning.waitForLoadState('networkidle');
+    await expect(
+      returning.getByRole('heading', { name: 'A companion that actually remembers you.' }),
+    ).toBeVisible();
+    expect(seen).toEqual([]);
+    await returning.close();
+  });
+});

@@ -50,6 +50,12 @@ export interface AppContextValue {
   lastForgotten: Memory | null;
   /** How memories are being found right now. */
   recall: RecallState;
+  /**
+   * Begins loading the sentence model. The app calls it when the app itself is opened, not on the
+   * landing page: the model is about 36 MiB on a first visit, and a visitor who only reads the
+   * landing page should not pay for it.
+   */
+  startRecall(): void;
   start(name: string, companion: Persona): Promise<void>;
   selectCompanion(id: string): Promise<void>;
   send(text: string): Promise<void>;
@@ -136,11 +142,7 @@ export function AppProvider({
     };
   }, [loadFromStorage, api]);
 
-  // The model is about 36 MiB on a first visit, so it is only fetched once someone has started using the app.
-  const hasProfile = Boolean(data?.profile);
-  useEffect(() => {
-    if (hasProfile) embedders.start();
-  }, [hasProfile, embedders]);
+  const startRecall = useCallback(() => embedders.start(), [embedders]);
 
   const saveProfile = useCallback(
     async (profile: Profile) => {
@@ -328,6 +330,7 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      startRecall,
       start,
       selectCompanion,
       send,
@@ -348,6 +351,7 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      startRecall,
       start,
       selectCompanion,
       send,

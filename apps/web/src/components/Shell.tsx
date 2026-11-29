@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import { useApp } from '../state';
 import { initialOf, Logo } from './Brand';
 
@@ -43,7 +43,9 @@ export function Shell({
   nav: NavEntry[];
   children: ReactNode;
 }) {
-  const { data, busy, health, selectCompanion, setTourStep, eraseEverything } = useApp();
+  const { data, busy, health, selectCompanion, setTourStep, eraseEverything, startRecall } = useApp();
+  // The shell is only shown inside the app, so this is where the sentence model starts loading.
+  useEffect(() => startRecall(), [startRecall]);
   const profile = data?.profile;
   if (!data || !profile) return null;
 
