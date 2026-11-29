@@ -8,7 +8,7 @@
   "type": "module",
   "packageManager": "pnpm@11.2.2",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
     "dev": "pnpm -r --parallel --if-present run dev",
@@ -16,7 +16,7 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "vitest run",
     "coverage": "vitest run --coverage",
-    "lint": "biome ci .",
+    "lint": "biome ci . && node scripts/check-file-sizes.mjs",
     "format": "biome check --write .",
     "check": "pnpm lint && pnpm typecheck && pnpm coverage && pnpm build"
   },

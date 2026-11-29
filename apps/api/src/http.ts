@@ -1,4 +1,3 @@
-import { MEMORY_TYPES } from '@privatmemo/core';
 import { z } from 'zod';
 
 const BASE_HEADERS = {
@@ -60,10 +59,9 @@ export const extractRequestSchema = z.object({
   known: z
     .array(
       z.object({
+        // Only what the extractor is shown. Anything else a client sends is dropped here.
         id: z.string().min(1).max(100),
         text: z.string().min(1).max(500),
-        type: z.enum(MEMORY_TYPES),
-        attribute: z.string().max(80).optional(),
       }),
     )
     .max(50)
