@@ -1,3 +1,9 @@
 packages:
   - packages/*
   - apps/*
+
+# pnpm blocks dependency install scripts unless they are listed here.
+# These fetch the native binaries that the bundler and the local Workers runtime need.
+allowBuilds:
+  esbuild: true
+  workerd: true

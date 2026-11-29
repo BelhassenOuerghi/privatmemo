@@ -1,0 +1,16 @@
+# Copy this file to `.dev.vars` for local development. `.dev.vars` is git-ignored.
+# Every line is optional: with no keys at all, the app still runs and writes scripted replies.
+
+# Groq (https://console.groq.com). Also set GROQ_MODEL, here or in wrangler.jsonc.
+# GROQ_API_KEY=
+# GROQ_MODEL=
+
+# Cloudflare Workers AI through its OpenAI-compatible REST endpoint.
+# CLOUDFLARE_ACCOUNT_ID=
+# CLOUDFLARE_AI_TOKEN=
+
+# OpenRouter (https://openrouter.ai). The default model id "openrouter/free" picks a free model.
+# OPENROUTER_API_KEY=
+
+# Any long random string. Mixed into the visitor hash used for the daily quota.
+# QUOTA_SALT=
