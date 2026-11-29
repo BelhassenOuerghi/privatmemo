@@ -124,7 +124,7 @@ async function chat(request: Request, env: Env): Promise<Response> {
         type: 'meta',
         provider: stream.provider.name,
         providerLabel: stream.provider.label,
-        model: stream.provider.model,
+        model: stream.model,
       });
       try {
         for await (const text of stream.deltas) send({ type: 'delta', text });
