@@ -7,6 +7,7 @@ const EXTRACTION_LABEL: Record<Inspection['extraction'], string> = {
   model: 'Extracted by the language model.',
   rules: 'Extracted by the on-device rules.',
   skipped: 'The on-device check judged this message not worth remembering.',
+  pending: 'Memory extraction was interrupted before it finished, so nothing was saved from this message.',
 };
 
 const CHANGE_LABEL = {
@@ -125,24 +126,11 @@ export function Inspector({
             </div>
           )}
           {inspection.extractionRequest && (
-            <div>
-              <div className="sent-row">
-                <span>Your message again, to extract memories</span>
-                <span className="mono muted">{inspection.extractionRequest.tokens} tokens</span>
-              </div>
-              {inspection.extractionRequest.known.length > 0 && (
-                <div className="sent-known">
-                  <span className="muted">
-                    Sent with it, so the model can tell what your message replaces:
-                  </span>
-                  <ul>
-                    {inspection.extractionRequest.known.map((memory) => (
-                      <li key={memory.memoryId}>{memory.text}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-            </div>
+            <ExtractionRequest
+              // Records written by an earlier build have no list of memories.
+              known={inspection.extractionRequest.known ?? []}
+              tokens={inspection.extractionRequest.tokens}
+            />
           )}
           {inspection.delivery === 'no-reply' && (
             <p className="note" style={{ marginTop: 10 }}>
@@ -178,5 +166,37 @@ export function Inspector({
         </>
       )}
     </aside>
+  );
+}
+
+/** The second request of a turn: the message again, and every stored memory that went with it, by name. */
+function ExtractionRequest({
+  known,
+  tokens,
+}: {
+  known: { memoryId: string; text: string }[];
+  tokens: number;
+}) {
+  return (
+    <div>
+      <div className="sent-row">
+        <span>
+          {known.length === 0
+            ? 'Your message again, to extract memories'
+            : 'Your message again, with the memories below, to extract memories'}
+        </span>
+        <span className="mono muted">{tokens} tokens</span>
+      </div>
+      {known.length > 0 && (
+        <div className="sent-known">
+          <span className="muted">Sent with it, so the model can tell what your message replaces:</span>
+          <ul>
+            {known.map((memory) => (
+              <li key={memory.memoryId}>{memory.text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
   );
 }

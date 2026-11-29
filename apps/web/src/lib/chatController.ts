@@ -102,11 +102,7 @@ export function relatedKnown(queryVector: readonly number[], memories: readonly 
     .filter(({ similarity }) => similarity >= MIN_SIMILARITY_FOR_EXTRACTION)
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, MAX_KNOWN_FOR_EXTRACTION)
-    .map(({ memory }) => {
-      const known: KnownMemory = { id: memory.id, text: memory.text, type: memory.type };
-      if (memory.attribute) known.attribute = memory.attribute;
-      return known;
-    });
+    .map(({ memory }) => ({ id: memory.id, text: memory.text }));
 }
 
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
@@ -191,7 +187,8 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     delivery: outcome.kind === 'reply' ? 'answered' : posted ? 'no-reply' : 'not-sent',
     extractionRequest,
     trace,
-    extraction: 'skipped',
+    // Until the learning step has finished, the record says so instead of claiming an outcome.
+    extraction: known ? 'pending' : 'skipped',
     embedder: embedder.id,
   };
 

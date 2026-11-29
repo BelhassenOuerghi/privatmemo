@@ -198,13 +198,31 @@ describe('what the Inspector says was sent', () => {
       }),
     );
     expect(html).toContain('Companion description, with your first name');
-    expect(html).toContain('Your message again, to extract memories');
+    expect(html).toContain('Your message again, with the memories below, to extract memories');
     // Every memory that went with the extraction request is named, not just counted.
     expect(html).toContain('Sent with it, so the model can tell what your message replaces');
     expect(html).toContain('<li>Lives in Lisbon</li>');
     expect(html).toContain('<li>Works as a nurse</li>');
     expect(html).not.toContain('Nothing was sent');
     expect(html).not.toContain('no model answered');
+  });
+
+  it('shows an interrupted extraction as unfinished, and survives a record from an earlier build', () => {
+    const interrupted = render(
+      '/app',
+      withInspection({ sent, extraction: 'pending', saved: [], extractionRequest: { known: [], tokens: 5 } }),
+    );
+    expect(interrupted).toContain('Memory extraction was interrupted before it finished');
+    expect(interrupted).toContain('Your message again, to extract memories');
+    expect(interrupted).not.toContain('not worth remembering');
+
+    // Before the memories were named, the record held a count.
+    const old = { knownCount: 2, tokens: 21 } as unknown as NonNullable<
+      StoredMessage['inspection']
+    >['extractionRequest'];
+    expect(render('/app', withInspection({ sent, extractionRequest: old }))).toContain(
+      'Your message again, to extract memories',
+    );
   });
 
   it('says so when the prompt was sent but no model answered', () => {
@@ -239,6 +257,7 @@ describe('honest copy', () => {
     expect(html).toMatch(/sent\s+once more/);
     expect(html).toContain('your first name');
     expect(html).toContain('up to eight stored memories');
+    expect(html).toContain('mention you (I, me, my)');
   });
 });
 

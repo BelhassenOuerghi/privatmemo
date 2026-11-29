@@ -159,12 +159,7 @@ async function extract(request: Request, env: Env): Promise<Response> {
   if (!allowance.allowed) return quotaRefused(allowance);
 
   const { message, known } = parsed.data;
-  const messages = buildExtractionMessages(
-    message,
-    known.map(({ id, text, type, attribute }) =>
-      attribute ? { id, text, type, attribute } : { id, text, type },
-    ),
-  );
+  const messages = buildExtractionMessages(message, known);
   const { result, failures } = await completeOnce(providers, messages, { maxTokens: 300, temperature: 0 });
   logFailures('extract', failures);
   if (!result) {
