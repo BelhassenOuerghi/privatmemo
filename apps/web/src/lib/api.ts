@@ -53,6 +53,13 @@ export interface ApiClientOptions {
   base?: string;
   /** Give up on a reply when nothing has arrived for this long. A stalled stream must not block the app. */
   idleTimeoutMs?: number;
+  /**
+   * Give up when the server has not started to answer a chat request after this long. The server
+   * tries up to three providers and gives each about half a minute, so this is above that.
+   */
+  connectTimeoutMs?: number;
+  /** Give up on a memory-extraction request after this long. Extraction then falls back to the rules. */
+  extractTimeoutMs?: number;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -79,19 +86,32 @@ export function createApiClient(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
   options: ApiClientOptions = {},
 ): ApiClient {
-  const { base = '', idleTimeoutMs = 30_000 } = options;
+  const {
+    base = '',
+    idleTimeoutMs = 30_000,
+    connectTimeoutMs = 120_000,
+    extractTimeoutMs = 75_000,
+  } = options;
 
   return {
     async chat(messages, onDelta) {
       const controller = new AbortController();
+      const request = fetchImpl(`${base}/api/chat`, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ messages }),
+        signal: controller.signal,
+      });
       let response: Response;
       try {
-        response = await fetchImpl(`${base}/api/chat`, {
-          method: 'POST',
-          headers: JSON_HEADERS,
-          body: JSON.stringify({ messages }),
-          signal: controller.signal,
-        });
+        const answered = await orIdle(request, connectTimeoutMs);
+        if (answered === IDLE) {
+          // The request went out and nothing came back in time. It is given up, not left hanging.
+          controller.abort();
+          void request.catch(() => {});
+          return { kind: 'unavailable', reason: 'offline', posted: true };
+        }
+        response = answered;
       } catch {
         return { kind: 'unavailable', reason: 'offline', posted: false };
       }
@@ -151,15 +171,24 @@ export function createApiClient(
     },
 
     async extract(message, known) {
-      try {
+      const controller = new AbortController();
+      const answer = (async (): Promise<MemoryCandidate[] | null> => {
         const response = await fetchImpl(`${base}/api/extract`, {
           method: 'POST',
           headers: JSON_HEADERS,
           body: JSON.stringify({ message, known }),
+          signal: controller.signal,
         });
         if (!response.ok) return null;
         const body = (await response.json()) as { memories?: MemoryCandidate[] };
         return Array.isArray(body.memories) ? body.memories : null;
+      })();
+      try {
+        const memories = await orIdle(answer, extractTimeoutMs);
+        if (memories !== IDLE) return memories;
+        controller.abort();
+        void answer.catch(() => {});
+        return null;
       } catch {
         return null;
       }

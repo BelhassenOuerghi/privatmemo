@@ -166,3 +166,43 @@ describe('health', () => {
     ).toBeNull();
   });
 });
+
+describe('a request that never answers', () => {
+  const never = () => new Promise<Response>(() => {});
+
+  it('gives up on a chat request the server does not start to answer, and says it was sent', async () => {
+    let aborted = false;
+    const client = createApiClient(
+      (_url, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+        });
+        return never();
+      },
+      { connectTimeoutMs: 20 },
+    );
+    expect(await client.chat(messages)).toEqual({ kind: 'unavailable', reason: 'offline', posted: true });
+    expect(aborted).toBe(true);
+  });
+
+  it('gives up on an extraction request, so extraction falls back to the rules', async () => {
+    let aborted = false;
+    const client = createApiClient(
+      (_url, init) => {
+        init?.signal?.addEventListener('abort', () => {
+          aborted = true;
+        });
+        return never();
+      },
+      { extractTimeoutMs: 20 },
+    );
+    expect(await client.extract('I live in Lisbon.', [])).toBeNull();
+    expect(aborted).toBe(true);
+  });
+
+  it('also gives up when the answer starts but its body never arrives', async () => {
+    const hanging = new Response(new ReadableStream({ start() {} }), { status: 200 });
+    const client = createApiClient(async () => hanging, { extractTimeoutMs: 20 });
+    expect(await client.extract('I live in Lisbon.', [])).toBeNull();
+  });
+});
