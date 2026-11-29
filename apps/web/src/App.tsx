@@ -18,7 +18,7 @@ const NAV: NavEntry[] = [
 
 export function App({ initialPath = '/' }: { initialPath?: string }) {
   const [path, navigate] = usePath(initialPath);
-  const { data, start, storageFailed, retryStorage } = useApp();
+  const { data, start, storageFailed, retryStorage, tab, takeOver } = useApp();
   const hasProfile = Boolean(data?.profile);
   const loaded = data !== null;
 
@@ -30,6 +30,8 @@ export function App({ initialPath = '/' }: { initialPath?: string }) {
   }, [loaded, hasProfile, path, navigate]);
 
   if (path === '/') return <Landing onStart={() => navigate(hasProfile ? '/app' : '/start')} />;
+  // Another tab is in use. Everything but the landing page could change stored data, so none of it is shown.
+  if (tab === 'elsewhere') return <Paused onUseHere={() => void takeOver()} />;
   if (storageFailed) return <StorageProblem onRetry={retryStorage} onHome={() => navigate('/')} />;
   if (!loaded) return null;
 
@@ -76,6 +78,29 @@ function StorageProblem({ onRetry, onHome }: { onRetry: () => void; onHome: () =
           </button>
           <button type="button" className="btn btn-secondary" onClick={onHome}>
             Back to the start page
+          </button>
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/** Shown instead of the app when another tab has taken over. */
+function Paused({ onUseHere }: { onUseHere: () => void }) {
+  return (
+    <main className="onboarding">
+      <div className="onboarding-inner" style={{ maxWidth: 640 }}>
+        <span className="step-chip">Paused</span>
+        <h1>PrivatMemo is open in another tab.</h1>
+        <p className="muted" style={{ marginTop: 12, fontSize: 17 }}>
+          Everything is stored in this browser, and two tabs writing at once would undo each other's work, so
+          only one tab is in use at a time. What you do in the other tab is saved, and what you were typing
+          here is kept. Use the button to carry on here; in most browsers this tab also carries on by itself
+          when the other one is closed.
+        </p>
+        <div className="toolbar" style={{ marginTop: 24 }}>
+          <button type="button" className="btn" onClick={onUseHere}>
+            Use it here
           </button>
         </div>
       </div>

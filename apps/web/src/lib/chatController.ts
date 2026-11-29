@@ -31,7 +31,8 @@ import type { AppStore, Inspection, SavedMemory, StoredMessage, Trace } from '..
 import type { ApiClient, ChatOutcome } from './api';
 
 export interface ChatDeps {
-  store: AppStore;
+  /** A turn only ever saves messages and memories. Whoever calls it can guard exactly those two. */
+  store: Pick<AppStore, 'saveMessage' | 'saveMemories'>;
   api: ApiClient;
   embedder: Embedder;
   /** Used for the rest of a turn if `embedder` fails. Without it, such a turn fails. */
@@ -54,6 +55,8 @@ export interface SendInput {
   memories: readonly Memory[];
   /** Called with the reply text so far while the model is writing. */
   onDelta?: (textSoFar: string) => void;
+  /** Aborts the turn's open requests, for example when another tab has taken over. */
+  signal?: AbortSignal;
 }
 
 export interface SendResult {
@@ -153,7 +156,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     history: input.history.map((message) => ({ role: message.role, content: message.text })),
     userMessage: text,
   });
-  const outcome = await api.chat(prompt.messages, input.onDelta);
+  const outcome = await api.chat(prompt.messages, input.onDelta, input.signal);
   // Taken as soon as the stream ends, so "reply time" does not include memory extraction.
   const repliedAt = deps.now();
   const posted = outcome.kind === 'reply' || outcome.posted;
@@ -233,7 +236,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   let candidates: MemoryCandidate[] = [];
   let extraction: Inspection['extraction'] = 'skipped';
   if (worthRemembering) {
-    const viaModel = known ? await api.extract(text, known) : null;
+    const viaModel = known ? await api.extract(text, known, input.signal) : null;
     if (viaModel) {
       candidates = viaModel;
       extraction = 'model';

@@ -11,6 +11,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { EmbedderSwitch, RecallState } from './embedding/embedderSwitch';
+import type { TabActivity, TabStatus } from './lib/activity';
 import type { ApiClient, Health } from './lib/api';
 import { sendMessage } from './lib/chatController';
 import { monotonicClock } from './lib/clock';
@@ -21,6 +22,8 @@ export interface Services {
   api: ApiClient;
   /** Chooses between the sentence model and word matching, turn by turn. */
   embedders: EmbedderSwitch;
+  /** Makes sure only one tab of the app changes stored data at a time. */
+  activity: TabActivity;
 }
 
 export interface PendingReply {
@@ -50,6 +53,16 @@ export interface AppContextValue {
   lastForgotten: Memory | null;
   /** How memories are being found right now. */
   recall: RecallState;
+  /** The message being typed. Kept here, not in the chat page, so it survives the tab being paused. */
+  draft: string;
+  setDraft(text: string): void;
+  /**
+   * Whether this tab is the one in use. Only one tab changes stored data at a time; a tab that
+   * is `elsewhere` is paused and shows a notice instead of the app.
+   */
+  tab: TabStatus;
+  /** Makes this the tab in use, taking over from whichever tab was, and reads storage again. */
+  takeOver(): Promise<void>;
   /**
    * Begins loading the sentence model. The app calls it when the app itself is opened, not on the
    * landing page: the model is about 36 MiB on a first visit, and a visitor who only reads the
@@ -67,6 +80,9 @@ export interface AppContextValue {
   eraseEverything(): Promise<void>;
   dismissNotice(): void;
 }
+
+/** Thrown inside a turn when its tab is no longer the one in use. Not a failure: the turn just ends. */
+class TurnAbandoned extends Error {}
 
 export const AppContext = createContext<AppContextValue | null>(null);
 
@@ -102,7 +118,8 @@ export function AppProvider({
   initialData?: AppData | null;
   children: ReactNode;
 }) {
-  const { store, api, embedders } = services;
+  const { store, api, embedders, activity } = services;
+  const tab = useSyncExternalStore(activity.subscribe, activity.status, activity.status);
   const recall = useSyncExternalStore(embedders.subscribe, embedders.state, embedders.state);
   const [data, setData] = useState<AppData | null>(initialData);
   const [storageFailed, setStorageFailed] = useState(false);
@@ -110,6 +127,7 @@ export function AppProvider({
   const [health, setHealth] = useState<Health | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastForgotten, setLastForgotten] = useState<Memory | null>(null);
+  const [draft, setDraft] = useState('');
 
   // Actions read the latest data through a ref, so they never act on a stale snapshot.
   const dataRef = useRef(data);
@@ -121,7 +139,7 @@ export function AppProvider({
 
   const loadFromStorage = useCallback(() => {
     setStorageFailed(false);
-    store.load().then(
+    return store.load().then(
       (loaded) => {
         if (mounted.current) setData(loaded);
       },
@@ -133,7 +151,7 @@ export function AppProvider({
 
   useEffect(() => {
     mounted.current = true;
-    loadFromStorage();
+    void loadFromStorage();
     void api.health().then((result) => {
       if (mounted.current) setHealth(result);
     });
@@ -143,6 +161,57 @@ export function AppProvider({
   }, [loadFromStorage, api]);
 
   const startRecall = useCallback(() => embedders.start(), [embedders]);
+
+  /**
+   * True when this tab may change stored data. A tab that has not asked yet becomes the active
+   * one here. A tab that another tab took over from does not take it back by itself: it stays
+   * paused until the person asks for it with `takeOver`.
+   */
+  // True from the moment this tab becomes the one in use again until it has read storage. What
+  // it shows in between is its old copy, and nothing may be written from that.
+  const catchingUp = useRef(false);
+
+  /**
+   * True when this tab may change stored data. A tab that has not asked yet becomes the active
+   * one here. A tab that another tab took over from does not take it back by itself: it stays
+   * paused until the person asks for it with `takeOver`.
+   */
+  const mayWrite = useCallback(async () => {
+    if (activity.status() === 'elsewhere' || catchingUp.current) return false;
+    await activity.claim();
+    return activity.status() === 'active' && !catchingUp.current;
+  }, [activity]);
+
+  const takeOver = useCallback(async () => {
+    catchingUp.current = true;
+    try {
+      await activity.claim();
+      await loadFromStorage();
+    } finally {
+      catchingUp.current = false;
+    }
+  }, [activity, loadFromStorage]);
+
+  // This tab became the active one again by itself, because the other tab was closed: what it
+  // shows may be out of date, so it reads storage again.
+  const wasElsewhere = useRef(false);
+  useEffect(
+    () =>
+      activity.subscribe(() => {
+        const status = activity.status();
+        if (status === 'elsewhere') {
+          wasElsewhere.current = true;
+          setLastForgotten(null);
+        } else if (status === 'active' && wasElsewhere.current) {
+          wasElsewhere.current = false;
+          catchingUp.current = true;
+          void loadFromStorage().finally(() => {
+            catchingUp.current = false;
+          });
+        }
+      }),
+    [activity, loadFromStorage],
+  );
 
   const saveProfile = useCallback(
     async (profile: Profile) => {
@@ -154,6 +223,7 @@ export function AppProvider({
 
   const start = useCallback(
     async (name: string, companion: Persona) => {
+      if (!(await mayWrite())) return;
       const companions = [...STARTER_PERSONAS];
       if (!companions.some((persona) => persona.id === companion.id)) companions.push(companion);
       for (const persona of companions) await store.saveCompanion(persona);
@@ -161,24 +231,26 @@ export function AppProvider({
       await store.saveProfile(profile);
       setData(await store.load());
     },
-    [store],
+    [store, mayWrite],
   );
 
   const selectCompanion = useCallback(
     async (id: string) => {
       const profile = dataRef.current?.profile;
       if (busyRef.current || !profile || profile.activeCompanionId === id) return;
+      if (!(await mayWrite())) return;
       await saveProfile({ ...profile, activeCompanionId: id });
     },
-    [saveProfile],
+    [saveProfile, mayWrite],
   );
 
   const setTourStep = useCallback(
     async (step: number) => {
       const profile = dataRef.current?.profile;
-      if (profile && profile.tourStep !== step) await saveProfile({ ...profile, tourStep: step });
+      if (!profile || profile.tourStep === step || !(await mayWrite())) return;
+      await saveProfile({ ...profile, tourStep: step });
     },
-    [saveProfile],
+    [saveProfile, mayWrite],
   );
 
   const send = useCallback(
@@ -189,12 +261,34 @@ export function AppProvider({
       if (!current || !profile || !companion || busyRef.current || text.trim() === '') return;
 
       busyRef.current = true;
+      if (!(await mayWrite())) {
+        busyRef.current = false;
+        return;
+      }
       setNotice(null);
       setPending({ companionId: companion.id, userText: text.trim(), text: '' });
+
+      // If another tab takes over while this reply is being written, the turn ends there: its
+      // open requests are given up, and nothing more of it is sent or stored.
+      const stop = new AbortController();
+      const stopWatching = activity.subscribe(() => {
+        if (activity.status() !== 'active') stop.abort();
+      });
+      const whileActive =
+        <T,>(write: (value: T) => Promise<void>) =>
+        (value: T) => {
+          // Once paused, always ended: the tab may be in use again by now, but what this turn would
+          // write was worked out from the copy it had before, and storage may have changed since.
+          if (stop.signal.aborted || activity.status() !== 'active') throw new TurnAbandoned();
+          return write(value);
+        };
       try {
         const result = await sendMessage(
           {
-            store,
+            store: {
+              saveMessage: whileActive((message) => store.saveMessage(message)),
+              saveMemories: whileActive((memories) => store.saveMemories(memories)),
+            },
             api,
             // Taken once: the model may finish loading, or stop, while this turn is running.
             embedder: embedders.forMessage(text),
@@ -209,8 +303,10 @@ export function AppProvider({
             history: current.messages.filter((message) => message.companionId === companion.id),
             memories: current.memories,
             onDelta: (soFar) => setPending((reply) => (reply ? { ...reply, text: soFar } : reply)),
+            signal: stop.signal,
           },
         );
+        if (stop.signal.aborted) throw new TurnAbandoned();
         // Applied to whatever the state is now, by id, never by replacing the whole list.
         setData((latest) =>
           latest
@@ -226,44 +322,51 @@ export function AppProvider({
         }
         // Read the profile again: the tour may have been skipped while the reply was being written.
         const latestProfile = dataRef.current?.profile;
-        if (latestProfile?.tourStep === 1) await saveProfile({ ...latestProfile, tourStep: 2 });
+        if (latestProfile?.tourStep === 1 && activity.status() === 'active' && !stop.signal.aborted) {
+          await saveProfile({ ...latestProfile, tourStep: 2 });
+        }
         void api.health().then((status) => {
           if (mounted.current) setHealth(status);
         });
-      } catch {
-        // Show what the browser actually holds (the message, and the reply if it got that far), and say so.
-        const saved = await store.load().catch(() => null);
-        if (saved) setData(saved);
-        setNotice(NOTICES.failed);
+      } catch (error) {
+        // A turn that ended because another tab took over is not a failure. That tab shows what
+        // is stored; this one is paused and reads storage again when it is used next.
+        if (!(error instanceof TurnAbandoned)) {
+          // Show what the browser actually holds (the message, and the reply if it got that far), and say so.
+          const saved = await store.load().catch(() => null);
+          if (saved) setData(saved);
+          setNotice(NOTICES.failed);
+        }
       } finally {
+        stopWatching();
         busyRef.current = false;
         setPending(null);
       }
     },
-    [store, api, embedders, saveProfile, clock],
+    [store, api, embedders, saveProfile, clock, activity, mayWrite],
   );
 
   const forget = useCallback(
     async (id: string) => {
       const memory = dataRef.current?.memories.find((item) => item.id === id);
-      if (busyRef.current || !memory) return;
+      if (busyRef.current || !memory || !(await mayWrite())) return;
       await store.deleteMemory(id);
       setLastForgotten(memory);
       setData((current) =>
         current ? { ...current, memories: current.memories.filter((item) => item.id !== id) } : current,
       );
     },
-    [store],
+    [store, mayWrite],
   );
 
   const undoForget = useCallback(async () => {
-    if (busyRef.current || !lastForgotten) return;
+    if (busyRef.current || !lastForgotten || !(await mayWrite())) return;
     await store.saveMemories([lastForgotten]);
     setData((current) =>
       current ? { ...current, memories: mergeMemories(current.memories, [lastForgotten]) } : current,
     );
     setLastForgotten(null);
-  }, [store, lastForgotten]);
+  }, [store, lastForgotten, mayWrite]);
 
   const exportData = useCallback((): ExportFile | null => {
     const current = dataRef.current;
@@ -278,7 +381,7 @@ export function AppProvider({
 
   const importData = useCallback(
     async (file: ExportFile) => {
-      if (busyRef.current) return;
+      if (busyRef.current || !(await mayWrite())) return;
       const companions = file.companions.length > 0 ? file.companions : [...STARTER_PERSONAS];
       await store.replaceAll({
         profile: {
@@ -306,16 +409,16 @@ export function AppProvider({
       setLastForgotten(null);
       setData(stored);
     },
-    [store],
+    [store, mayWrite],
   );
 
   const eraseEverything = useCallback(async () => {
-    if (busyRef.current) return;
+    if (busyRef.current || !(await mayWrite())) return;
     await store.clear();
     setLastForgotten(null);
     setNotice(null);
     setData({ profile: null, companions: [], messages: [], memories: [] });
-  }, [store]);
+  }, [store, mayWrite]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
@@ -330,7 +433,11 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      draft,
+      setDraft,
       startRecall,
+      tab,
+      takeOver,
       start,
       selectCompanion,
       send,
@@ -351,7 +458,10 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      draft,
       startRecall,
+      tab,
+      takeOver,
       start,
       selectCompanion,
       send,

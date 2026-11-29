@@ -43,9 +43,25 @@ export function Shell({
   nav: NavEntry[];
   children: ReactNode;
 }) {
-  const { data, busy, health, selectCompanion, setTourStep, eraseEverything, startRecall } = useApp();
-  // The shell is only shown inside the app, so this is where the sentence model starts loading.
+  const { data, busy, health, selectCompanion, setTourStep, eraseEverything, startRecall, tab, takeOver } =
+    useApp();
+  // The shell is only shown inside the app, so this is where the sentence model starts loading
+  // and where this tab asks to be the one in use.
   useEffect(() => startRecall(), [startRecall]);
+  // A tab that is loaded in the background does not take over from the one being used. It asks
+  // when it is first looked at.
+  useEffect(() => {
+    if (tab !== 'idle') return;
+    if (document.visibilityState !== 'hidden') {
+      void takeOver();
+      return;
+    }
+    const whenSeen = () => {
+      if (document.visibilityState !== 'hidden') void takeOver();
+    };
+    document.addEventListener('visibilitychange', whenSeen);
+    return () => document.removeEventListener('visibilitychange', whenSeen);
+  }, [tab, takeOver]);
   const profile = data?.profile;
   if (!data || !profile) return null;
 
