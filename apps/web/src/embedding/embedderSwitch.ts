@@ -1,0 +1,79 @@
+import type { Embedder } from '@privatmemo/core';
+
+/** How memories are being found right now, for the interface to explain. */
+export interface RecallState {
+  mode: 'word-matching' | 'loading' | 'meaning';
+  /** Why the sentence model is not in use, when it is not and was meant to be. */
+  reason?: 'unsupported' | 'data-saver' | 'load-failed' | 'stopped';
+}
+
+/**
+ * Chooses the embedder for each turn. The app starts with word matching, which needs nothing
+ * downloaded, and moves to the sentence model once it has loaded. If the model cannot load,
+ * or stops working later, the app stays on (or returns to) word matching.
+ */
+export interface EmbedderSwitch {
+  /** The embedder for the next turn. Take it once per turn: it can change between turns. */
+  current(): Embedder;
+  /** Always available. A turn falls back to it if the current embedder fails part-way. */
+  readonly fallback: Embedder;
+  state(): RecallState;
+  subscribe(listener: () => void): () => void;
+  /** Begins loading the sentence model. Safe to call more than once. */
+  start(): void;
+}
+
+export function createEmbedderSwitch(
+  fallback: Embedder,
+  /** Loads the sentence model. Null when it should not be loaded at all, with the reason in `unavailable`. */
+  load: (() => Promise<Embedder>) | null,
+  unavailable: RecallState['reason'] = 'unsupported',
+): EmbedderSwitch {
+  let active: Embedder = fallback;
+  let state: RecallState = load ? { mode: 'word-matching' } : { mode: 'word-matching', reason: unavailable };
+  let started = false;
+  const listeners = new Set<() => void>();
+
+  const set = (next: RecallState, embedder: Embedder) => {
+    state = next;
+    active = embedder;
+    for (const listener of listeners) listener();
+  };
+
+  /** The sentence model, watched: the first failure sends the app back to word matching for good. */
+  const watched = (model: Embedder): Embedder => ({
+    id: model.id,
+    dim: model.dim,
+    calibration: model.calibration,
+    storesVectors: model.storesVectors,
+    async embed(texts) {
+      try {
+        return await model.embed(texts);
+      } catch (error) {
+        if (active.id === model.id) set({ mode: 'word-matching', reason: 'stopped' }, fallback);
+        throw error;
+      }
+    },
+  });
+
+  return {
+    fallback,
+    current: () => active,
+    state: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start() {
+      if (started || !load) return;
+      started = true;
+      set({ mode: 'loading' }, fallback);
+      load().then(
+        (model) => set({ mode: 'meaning' }, watched(model)),
+        () => set({ mode: 'word-matching', reason: 'load-failed' }, fallback),
+      );
+    },
+  };
+}
