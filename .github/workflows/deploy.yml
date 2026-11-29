@@ -72,6 +72,11 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         run: pnpm install --frozen-lockfile
 
+      # Without the model the app would still work, by matching words. A deploy should not quietly ship that.
+      - name: Fetch the embedding model
+        if: steps.config.outputs.ready == 'true'
+        run: pnpm fetch-model
+
       - name: Build the web app
         if: steps.config.outputs.ready == 'true'
         run: pnpm build
