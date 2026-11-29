@@ -36,11 +36,15 @@ export interface ChatDeps {
   embedder: Embedder;
   /** Used for the rest of a turn if `embedder` fails. Without it, such a turn fails. */
   fallbackEmbedder?: Embedder;
-  /**
-   * The time in milliseconds. It must never return the same value twice: the message, its reply and
-   * anything stored in between are ordered by it. See `monotonicClock`.
-   */
+  /** The time in milliseconds. Used for how long a reply took and for how recent a memory is. */
   now: () => number;
+  /**
+   * The `createdAt` of the next stored message. Messages are ordered by it, so it must never
+   * return the same value twice, and it must be later than every message already stored. That
+   * can mean running ahead of the clock, which is why it is separate from `now`. Without it,
+   * messages are stamped with `now`, which must then never return the same value twice.
+   */
+  stamp?: () => number;
   newId: () => string;
 }
 
@@ -116,6 +120,8 @@ export function relatedKnown(
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
   const { store, api } = deps;
   const startedAt = deps.now();
+  // Without a separate stamp, a message is stamped with the clock reading already taken for it.
+  const stampOr = (reading: number) => (deps.stamp ? deps.stamp() : reading);
   const text = input.text.trim();
   const companionId = input.companion.id;
 
@@ -124,7 +130,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     companionId,
     role: 'user',
     text,
-    createdAt: startedAt,
+    createdAt: stampOr(startedAt),
   };
   await store.saveMessage(userMessage);
 
@@ -223,7 +229,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       companionId,
       role: 'assistant',
       text: outcome.text,
-      createdAt: repliedAt,
+      createdAt: stampOr(repliedAt),
       inspection,
     };
     await store.saveMessage(reply);
@@ -323,7 +329,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
           saved: learned.added.map((memory) => memory.text),
           used: ranked.map((item) => item.memory.text),
         }),
-        createdAt: deps.now(),
+        createdAt: deps.stamp ? deps.stamp() : deps.now(),
         inspection,
       };
 

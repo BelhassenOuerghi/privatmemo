@@ -109,6 +109,13 @@ export function AppProvider({
   const dataRef = useRef(data);
   dataRef.current = data;
   const busyRef = useRef(false);
+  // The memory behind the Undo, with the set of data it came from (the creation time of its profile).
+  // Kept in a ref as well as in state, so Undo acts on the latest one whenever it is called.
+  const forgotten = useRef<{ memory: Memory; origin: number } | null>(null);
+  const rememberForgotten = useCallback((entry: { memory: Memory; origin: number } | null) => {
+    forgotten.current = entry;
+    setLastForgotten(entry?.memory ?? null);
+  }, []);
   // One clock for everything this session stores, so no two messages share a timestamp.
   const clock = useRef(monotonicClock()).current;
   const mounted = useRef(true);
@@ -139,33 +146,46 @@ export function AppProvider({
   const startRecall = useCallback(() => embedders.start(), [embedders]);
 
   /**
-   * Makes one change to stored data. No other tab can write while it runs, it starts from what
-   * storage holds at that moment (not from this tab's possibly older copy), and afterwards this
-   * tab shows what storage now holds and the other tabs are told to look again.
+   * Makes one change to stored data. No other tab can write while it runs, and it starts from
+   * what storage holds at that moment, not from this tab's possibly older copy. Whether it
+   * succeeds or fails part-way, this tab then shows what storage holds and the other tabs are
+   * told to look again. The lock is held for this one read-and-write only.
    */
   const change = useCallback(
     async <T,>(work: (stored: AppData) => Promise<T>): Promise<T> => {
-      const { result, after } = await coordination.exclusive(async () => {
-        const result = await work(await store.load());
-        return { result, after: await store.load() };
-      });
-      if (mounted.current) setData(after);
-      coordination.announce();
-      return result;
+      try {
+        return await coordination.exclusive(async () => {
+          try {
+            return await work(await store.load());
+          } finally {
+            const after = await store.load().catch(() => null);
+            if (after && mounted.current) setData(after);
+          }
+        });
+      } finally {
+        coordination.announce();
+      }
     },
     [coordination, store],
   );
 
-  // Another tab changed something: show what storage holds now. A reply being written here
-  // ends by doing the same, so it is left alone. What was forgotten here can no longer be
-  // restored with one click, since the other tab may have erased everything since.
+  // Another tab changed something: show what storage holds now. A failed read here changes
+  // nothing on screen: this tab's own data is still valid, and it is not this tab's storage
+  // that broke. A reply being written here ends by reading storage itself, so it is left alone.
+  // What was forgotten here can no longer be restored with one click.
   useEffect(
     () =>
       coordination.onChange(() => {
-        setLastForgotten(null);
-        if (!busyRef.current) loadFromStorage();
+        rememberForgotten(null);
+        if (busyRef.current) return;
+        store.load().then(
+          (loaded) => {
+            if (mounted.current && !busyRef.current) setData(loaded);
+          },
+          () => {},
+        );
       }),
-    [coordination, loadFromStorage],
+    [coordination, store, rememberForgotten],
   );
 
   const start = useCallback(
@@ -216,79 +236,119 @@ export function AppProvider({
       setNotice(null);
       setPending({ companionId, userText: text.trim(), text: '' });
       try {
-        const result = await change(async (stored) => {
-          const companion = stored.companions.find((persona) => persona.id === companionId);
-          // Another tab may have erased everything while this one was waiting for its turn.
-          if (!stored.profile || !companion) return null;
+        // What storage holds now, whatever this tab last saw.
+        const stored = await coordination.exclusive(() => store.load());
+        const companion = stored.companions.find((persona) => persona.id === companionId);
+        // Another tab may have erased everything since this tab last looked.
+        if (!stored.profile || !companion) return;
 
-          // Later than anything stored, whichever tab wrote it, and never the same value twice.
-          let last = Math.max(0, ...stored.messages.map((message) => message.createdAt));
-          const now = () => {
-            last = Math.max(clock(), last + 1);
-            return last;
-          };
-          const turn = await sendMessage(
-            {
-              store,
-              api,
-              // Taken once: the model may finish loading, or stop, while this turn is running.
-              embedder: embedders.forMessage(text),
-              fallbackEmbedder: embedders.fallback,
-              now,
-              newId: () => crypto.randomUUID(),
-            },
-            {
-              text,
-              companion,
-              userName: stored.profile.name,
-              history: stored.messages.filter((message) => message.companionId === companion.id),
-              memories: stored.memories,
-              onDelta: (soFar) => setPending((reply) => (reply ? { ...reply, text: soFar } : reply)),
-            },
-          );
-          if (stored.profile.tourStep === 1) await store.saveProfile({ ...stored.profile, tourStep: 2 });
-          return turn;
+        // The turn belongs to this set of data. If another tab erases or replaces it while the
+        // reply is being written, nothing more of this turn is stored.
+        const origin = stored.profile.createdAt;
+        const knownAtStart = new Set(stored.memories.map((memory) => memory.id));
+        const write = (work: (current: AppData) => Promise<void>) =>
+          coordination
+            .exclusive(async () => {
+              const current = await store.load();
+              if (current.profile?.createdAt === origin) await work(current);
+            })
+            .finally(() => coordination.announce());
+        const turnStore: AppStore = {
+          load: () => store.load(),
+          saveProfile: (profile) => store.saveProfile(profile),
+          saveCompanion: (persona) => store.saveCompanion(persona),
+          deleteMemory: (id) => store.deleteMemory(id),
+          replaceAll: (data) => store.replaceAll(data),
+          clear: () => store.clear(),
+          saveMessage: (message) => write(() => store.saveMessage(message)),
+          // A memory that another tab removed while this reply was being written stays removed:
+          // only memories that are still stored, or that this turn created, are saved.
+          saveMemories: (memories) =>
+            write((current) => {
+              const present = new Set(current.memories.map((memory) => memory.id));
+              return store.saveMemories(
+                memories.filter((memory) => present.has(memory.id) || !knownAtStart.has(memory.id)),
+              );
+            }),
+        };
+
+        // Later than every stored message, whichever tab wrote it, and never the same value twice.
+        // `load()` returns messages oldest first, so the last one is the latest.
+        let lastStamp = stored.messages.at(-1)?.createdAt ?? 0;
+        const stamp = () => {
+          lastStamp = Math.max(clock(), lastStamp + 1);
+          return lastStamp;
+        };
+
+        const result = await sendMessage(
+          {
+            store: turnStore,
+            api,
+            // Taken once: the model may finish loading, or stop, while this turn is running.
+            embedder: embedders.forMessage(text),
+            fallbackEmbedder: embedders.fallback,
+            now: clock,
+            stamp,
+            newId: () => crypto.randomUUID(),
+          },
+          {
+            text,
+            companion,
+            userName: stored.profile.name,
+            history: stored.messages.filter((message) => message.companionId === companion.id),
+            memories: stored.memories,
+            onDelta: (soFar) => setPending((reply) => (reply ? { ...reply, text: soFar } : reply)),
+          },
+        );
+        // The tour moves on after the first message, unless it was skipped while the reply was being written.
+        await write(async ({ profile }) => {
+          if (profile?.tourStep === 1) await store.saveProfile({ ...profile, tourStep: 2 });
         });
-        if (result?.unavailable && result.unavailable.reason !== 'no_model') {
+
+        if (result.unavailable && result.unavailable.reason !== 'no_model') {
           setNotice(NOTICES[result.unavailable.reason]);
         }
         void api.health().then((status) => {
           if (mounted.current) setHealth(status);
         });
       } catch {
-        // Show what the browser actually holds (the message, and the reply if it got that far), and say so.
-        const saved = await store.load().catch(() => null);
-        if (saved) setData(saved);
         setNotice(NOTICES.failed);
       } finally {
+        // Whatever happened, show what the browser actually holds, and tell the other tabs.
+        const after = await store.load().catch(() => null);
+        if (after && mounted.current) setData(after);
+        coordination.announce();
         busyRef.current = false;
         setPending(null);
       }
     },
-    [change, store, api, embedders, clock],
+    [coordination, store, api, embedders, clock],
   );
 
   const forget = useCallback(
     async (id: string) => {
       if (busyRef.current) return;
-      const forgotten = await change(async ({ memories }) => {
+      const entry = await change(async ({ memories, profile }) => {
         const memory = memories.find((item) => item.id === id);
-        if (memory) await store.deleteMemory(id);
-        return memory ?? null;
+        if (!memory || !profile) return null;
+        await store.deleteMemory(id);
+        return { memory, origin: profile.createdAt };
       });
-      if (forgotten) setLastForgotten(forgotten);
+      if (entry) rememberForgotten(entry);
     },
-    [change, store],
+    [change, store, rememberForgotten],
   );
 
   const undoForget = useCallback(async () => {
-    if (busyRef.current || !lastForgotten) return;
+    const entry = forgotten.current;
+    if (busyRef.current || !entry) return;
     await change(async ({ profile }) => {
-      // Nothing to restore into if everything was erased in the meantime.
-      if (profile) await store.saveMemories([lastForgotten]);
+      // Only back into the data it was taken from. If that was erased, or replaced by an import,
+      // in the meantime, there is nothing to undo.
+      if (profile?.createdAt === entry.origin) await store.saveMemories([entry.memory]);
     });
-    setLastForgotten(null);
-  }, [change, store, lastForgotten]);
+    rememberForgotten(null);
+  }, [change, store, rememberForgotten]);
 
   const exportData = useCallback((): ExportFile | null => {
     const current = dataRef.current;
@@ -329,17 +389,17 @@ export function AppProvider({
           await store.saveProfile({ ...stored.profile, activeCompanionId: first.id });
         }
       });
-      setLastForgotten(null);
+      rememberForgotten(null);
     },
-    [change, store],
+    [change, store, rememberForgotten],
   );
 
   const eraseEverything = useCallback(async () => {
     if (busyRef.current) return;
     await change(() => store.clear());
-    setLastForgotten(null);
+    rememberForgotten(null);
     setNotice(null);
-  }, [change, store]);
+  }, [change, store, rememberForgotten]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 

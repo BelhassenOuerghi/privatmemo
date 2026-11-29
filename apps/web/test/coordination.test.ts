@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { browserCoordination, sharedCoordination } from '../src/lib/coordination';
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -50,10 +50,10 @@ describe('sharedCoordination', () => {
 });
 
 describe('browserCoordination', () => {
-  it('takes turns through the Web Locks API where the runtime has one, and runs directly where it does not', async () => {
-    // Works either way; with locks, two changes on the same name never overlap.
-    const first = browserCoordination('test-turns');
-    const second = browserCoordination('test-turns');
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Three overlapping pieces of work; true if two of them ever ran at the same time. */
+  async function overlaps(...tabs: ReturnType<typeof browserCoordination>[]) {
     let running = 0;
     let overlapped = false;
     const work = async () => {
@@ -62,10 +62,22 @@ describe('browserCoordination', () => {
       await tick(5);
       running -= 1;
     };
-    await Promise.all([first.exclusive(work), second.exclusive(work), first.exclusive(work)]);
-    const hasLocks = typeof (globalThis.navigator as { locks?: unknown } | undefined)?.locks === 'object';
-    if (hasLocks) expect(overlapped).toBe(false);
-    expect(running).toBe(0);
+    await Promise.all(tabs.map((tab) => tab.exclusive(work)));
+    return overlapped;
+  }
+
+  const hasLocks = typeof (globalThis.navigator as { locks?: unknown } | undefined)?.locks === 'object';
+
+  it.skipIf(!hasLocks)('takes turns across tabs through the Web Locks API', async () => {
+    const first = browserCoordination('test-turns');
+    const second = browserCoordination('test-turns');
+    expect(await overlaps(first, second, first)).toBe(false);
+  });
+
+  it('still takes turns within a tab where there is no Web Locks API', async () => {
+    vi.stubGlobal('navigator', {});
+    const tab = browserCoordination('test-no-locks');
+    expect(await overlaps(tab, tab, tab)).toBe(false);
   });
 
   it('carries an announcement from one tab to another over a BroadcastChannel', async () => {

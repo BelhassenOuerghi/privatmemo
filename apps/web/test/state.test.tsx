@@ -267,23 +267,22 @@ describe('how memories are found', () => {
 });
 
 describe('two tabs of the same browser', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   /** Two tabs: each has its own copy of the data in memory, and both write to the same storage. */
-  async function twoTabs(chat: ApiClient['chat']) {
+  async function twoTabs(chat: ApiClient['chat'], data: AppData = initial()) {
     const store = new InMemoryStore();
-    const data = initial();
     await store.replaceAll(data);
     const browser = sharedCoordination();
     const api: ApiClient = { chat, extract: async () => [], health: async () => null };
-    const open = () => {
+    const heard: string[] = [];
+    const open = (name: string) => {
+      const coordination = browser.tab();
+      coordination.onChange(() => heard.push(name));
       let captured: AppContextValue | null = null;
       renderToString(
         <AppProvider
-          services={{
-            store,
-            api,
-            embedders: createEmbedderSwitch(embedder, null),
-            coordination: browser.tab(),
-          }}
+          services={{ store, api, embedders: createEmbedderSwitch(embedder, null), coordination }}
           initialData={data}
         >
           <Grab
@@ -295,27 +294,70 @@ describe('two tabs of the same browser', () => {
       );
       return captured as unknown as AppContextValue;
     };
-    return { store, first: open(), second: open() };
+    return { store, first: open('first'), second: open('second'), heard };
   }
 
-  it('does not let a reply in one tab put back what the other tab erased meanwhile', async () => {
+  /** A model whose reply the test finishes by hand. */
+  function heldReply() {
     let finish: (outcome: ChatOutcome) => void = () => {};
-    const { store, first, second } = await twoTabs(
-      () =>
-        new Promise((resolve) => {
-          finish = resolve;
-        }),
-    );
+    const chat: ApiClient['chat'] = () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      });
+    return { chat, finish: (outcome: ChatOutcome = reply) => finish(outcome) };
+  }
+
+  const EMPTY = { profile: null, companions: [], messages: [], memories: [] };
+
+  it('erases at once in one tab while a reply is being written in the other, and the reply does not come back', async () => {
+    const model = heldReply();
+    const { store, first, second } = await twoTabs(model.chat);
 
     const replying = first.send('Do I still live in Lisbon?');
     await tick();
-    // The other tab erases everything while that reply is still being written.
-    const erasing = second.eraseEverything();
-    await tick();
-    finish(reply);
-    await Promise.all([replying, erasing]);
+    // The erase does not wait for the reply: it is done by the time this resolves.
+    await second.eraseEverything();
+    expect(await store.load()).toEqual(EMPTY);
 
-    expect(await store.load()).toEqual({ profile: null, companions: [], messages: [], memories: [] });
+    model.finish();
+    await replying;
+    expect(await store.load()).toEqual(EMPTY);
+  });
+
+  it('keeps a memory forgotten in the other tab while a reply here was using it', async () => {
+    const model = heldReply();
+    const { store, first, second } = await twoTabs(model.chat);
+
+    // This turn recalls the Lisbon memory and would save it again with its recall counted.
+    const replying = first.send('What is the weather in Lisbon like?');
+    await tick();
+    await second.forget('lisbon');
+    model.finish();
+    await replying;
+
+    const stored = await store.load();
+    expect(stored.memories.map((memory) => memory.id)).not.toContain('lisbon');
+    // The reply itself is kept: only the forgotten memory is left out.
+    expect(stored.messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('does not write a reply into data that the other tab replaced by an import', async () => {
+    const model = heldReply();
+    const { store, first, second } = await twoTabs(model.chat);
+    vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
+
+    const replying = first.send('I moved to Berlin last month.');
+    await tick();
+    await second.importData(
+      createExport({ profileName: 'Sam', companions: [], memories: [], messages: [], now: new Date(0) }),
+    );
+    model.finish();
+    await replying;
+
+    const stored = await store.load();
+    expect(stored.profile?.name).toBe('Sam');
+    expect(stored.messages).toEqual([]);
+    expect(stored.memories).toEqual([]);
   });
 
   it('does not bring back a memory that the other tab has forgotten', async () => {
@@ -341,6 +383,70 @@ describe('two tabs of the same browser', () => {
     expect((await store.load()).messages).toEqual([]);
   });
 
+  it('restores a forgotten memory with Undo', async () => {
+    const { store, first } = await twoTabs(async () => reply);
+    await first.forget('lisbon');
+    expect((await store.load()).memories).toEqual([]);
+    await first.undoForget();
+    expect((await store.load()).memories.map((memory) => memory.id)).toEqual(['lisbon']);
+  });
+
+  it('does not restore a forgotten memory into data that was replaced in the meantime', async () => {
+    const { store, first, second } = await twoTabs(async () => reply);
+    await first.forget('lisbon');
+    // The other tab imports a file, which replaces everything, before Undo is clicked here.
+    vi.spyOn(Date, 'now').mockReturnValue(1_900_000_000_000);
+    await second.importData(
+      createExport({ profileName: 'Sam', companions: [], memories: [], messages: [], now: new Date(0) }),
+    );
+    await first.undoForget();
+
+    const stored = await store.load();
+    expect(stored.profile?.name).toBe('Sam');
+    expect(stored.memories).toEqual([]);
+  });
+
+  it('does not restore a forgotten memory after everything was erased', async () => {
+    const { store, first, second } = await twoTabs(async () => reply);
+    await first.forget('lisbon');
+    await second.eraseEverything();
+    await first.undoForget();
+    expect(await store.load()).toEqual(EMPTY);
+  });
+
+  it('tells the other tab about a turn that failed part-way, so it shows what was stored', async () => {
+    const { store, first, heard } = await twoTabs(async () => reply);
+    store.saveMemories = async () => {
+      throw new Error('QuotaExceededError');
+    };
+    await first.send('I moved to Berlin last month.');
+    expect((await store.load()).messages.map((message) => message.role)).toEqual(['user', 'assistant']);
+    expect(heard).toContain('second');
+  });
+
+  it('leaves the tour skipped when it is skipped while the first reply is being written', async () => {
+    const model = heldReply();
+    const data = initial();
+    if (data.profile) data.profile.tourStep = 1;
+    const { store, first } = await twoTabs(model.chat, data);
+
+    const replying = first.send('I live in Lisbon.');
+    await tick();
+    await first.setTourStep(0);
+    expect((await store.load()).profile?.tourStep).toBe(0);
+    model.finish();
+    await replying;
+    expect((await store.load()).profile?.tourStep).toBe(0);
+  });
+
+  it('moves the tour on after the first message when it was not skipped', async () => {
+    const data = initial();
+    if (data.profile) data.profile.tourStep = 1;
+    const { store, first } = await twoTabs(async () => reply, data);
+    await first.send('I live in Lisbon.');
+    expect((await store.load()).profile?.tourStep).toBe(2);
+  });
+
   it('keeps messages from both tabs in the order they were written, even if the clock stands still', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
     const { store, first, second } = await twoTabs(async () => reply);
@@ -356,5 +462,30 @@ describe('two tabs of the same browser', () => {
     ]);
     const stamps = stored.map((message) => message.createdAt);
     expect(new Set(stamps).size).toBe(stamps.length);
+  });
+
+  it('orders a new message after one stamped ahead of this device, without distorting how long the reply took', async () => {
+    const data = initial();
+    const ahead = Date.now() + 86_400_000;
+    data.messages = [
+      {
+        id: 'future',
+        companionId: 'mira',
+        role: 'user',
+        text: 'From a device whose clock runs ahead.',
+        createdAt: ahead,
+      },
+    ];
+    const { store, first } = await twoTabs(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return reply;
+    }, data);
+    await first.send('I live in Lisbon.');
+
+    const stored = (await store.load()).messages;
+    expect(stored.map((message) => message.id)[0]).toBe('future');
+    expect(stored.every((message, index) => index === 0 || message.createdAt > ahead)).toBe(true);
+    // The reply took about 30 ms. Measured on the stamps it would have come out as 1 ms.
+    expect(stored.at(-1)?.inspection?.trace.latencyMs).toBeGreaterThanOrEqual(25);
   });
 });
