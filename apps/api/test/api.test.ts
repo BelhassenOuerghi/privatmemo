@@ -311,10 +311,13 @@ describe('request validation', () => {
     const parsed = extractRequestSchema.safeParse({ message: 'I moved to Berlin' });
     expect(parsed.success && parsed.data.known).toEqual([]);
     expect(extractRequestSchema.safeParse({ message: '' }).success).toBe(false);
-    expect(
-      extractRequestSchema.safeParse({ message: 'x', known: [{ id: 'a', text: 't', type: 'secret' }] })
-        .success,
-    ).toBe(false);
+    // Only the id and the text of a known memory are kept; anything else a client sends is dropped.
+    const extra = extractRequestSchema.safeParse({
+      message: 'x',
+      known: [{ id: 'a', text: 't', type: 'fact', attribute: 'location', importance: 1 }],
+    });
+    expect(extra.success && extra.data.known).toEqual([{ id: 'a', text: 't' }]);
+    expect(extractRequestSchema.safeParse({ message: 'x', known: [{ id: 'a' }] }).success).toBe(false);
   });
 
   it('reads JSON bodies and refuses broken ones', async () => {

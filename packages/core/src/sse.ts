@@ -97,6 +97,8 @@ export function decodeEvent(payload: string): ChatEvent | null {
 
 export interface ProviderChunk {
   text?: string;
+  /** The model the provider says is answering. A router can pick one that differs from the one asked for. */
+  model?: string;
   usage?: TokenUsage;
   /** Set when the provider reported a failure in the middle of a stream. */
   error?: string;
@@ -108,6 +110,7 @@ export function readProviderChunk(payload: string): ProviderChunk {
   if (payload === '[DONE]') return { finished: true };
   try {
     const value = JSON.parse(payload) as {
+      model?: unknown;
       choices?: { delta?: { content?: unknown } }[];
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
       error?: { message?: unknown } | string | null;
@@ -117,6 +120,7 @@ export function readProviderChunk(payload: string): ProviderChunk {
       return { finished: true, error: typeof detail === 'string' ? detail : 'provider error' };
     }
     const chunk: ProviderChunk = { finished: false };
+    if (typeof value.model === 'string' && value.model.length > 0) chunk.model = value.model;
     const content = value.choices?.[0]?.delta?.content;
     if (typeof content === 'string' && content.length > 0) chunk.text = content;
     const usage = value.usage;

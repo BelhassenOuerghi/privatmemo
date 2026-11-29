@@ -16,7 +16,7 @@ const hex = (bytes: Uint8Array) => Array.from(bytes, (byte) => byte.toString(16)
 /**
  * Counts requests for one UTC day. There is one instance per day, so counters
  * reset by themselves at midnight, and an alarm deletes the instance's storage
- * two days later.
+ * two days after the first thing was stored in it.
  *
  * What is stored is a number per visitor, keyed by a hash of the visitor's
  * address. The hash is salted with a random value that is created here on
@@ -37,6 +37,13 @@ export class Quota extends DurableObject<Env> {
         salt = hex(crypto.getRandomValues(new Uint8Array(16)));
         await this.ctx.storage.put({ salt });
       }
+      // The clean-up is scheduled as soon as anything is stored, so an object that only ever answered
+      // "how much is left?" is deleted too. It is checked every time the object wakes up, so a salt
+      // without an alarm cannot last, and an alarm that is set is never moved.
+      if ((await this.ctx.storage.getAlarm()) === null) {
+        await this.ctx.storage.setAlarm(Date.now() + TWO_DAYS_MS);
+      }
+      // Remembered only once the alarm is in place: if scheduling failed, the next call tries again.
       this.salt = salt;
     }
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${this.salt}|${address}`));
@@ -59,9 +66,6 @@ export class Quota extends DurableObject<Env> {
     if (used >= perVisitor) return { allowed: false, remaining: 0, reason: 'visitor' };
 
     await this.ctx.storage.put({ [key]: used + 1, total: all + 1 });
-    if ((await this.ctx.storage.getAlarm()) === null) {
-      await this.ctx.storage.setAlarm(Date.now() + TWO_DAYS_MS);
-    }
     return { allowed: true, remaining: Math.max(0, Math.min(perVisitor - used - 1, total - all - 1)) };
   }
 

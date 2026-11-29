@@ -99,6 +99,17 @@ describe('chat events', () => {
 });
 
 describe('readProviderChunk', () => {
+  it('reads the model a provider says is answering', () => {
+    expect(readProviderChunk('{"model":"some/model:free","choices":[{"delta":{"content":"Hi"}}]}')).toEqual({
+      finished: false,
+      text: 'Hi',
+      model: 'some/model:free',
+    });
+    // Anything that is not a non-empty string is left out.
+    expect(readProviderChunk('{"model":42,"choices":[]}')).toEqual({ finished: false });
+    expect(readProviderChunk('{"model":"","choices":[]}')).toEqual({ finished: false });
+  });
+
   it('reads text deltas', () => {
     expect(readProviderChunk('{"choices":[{"delta":{"content":"Hi"}}]}')).toEqual({
       finished: false,

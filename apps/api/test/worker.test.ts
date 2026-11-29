@@ -199,6 +199,58 @@ describe('POST /api/chat', () => {
     expect(storage.map.get('total')).toBe(1);
   });
 
+  it('reports the model the provider says answered, which a router may have chosen itself', async () => {
+    const routed = (text: string) =>
+      JSON.stringify({
+        model: 'meta-llama/llama-3.3-70b-instruct:free',
+        choices: [{ delta: { content: text } }],
+      });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => upstream([routed('Hi'), '[DONE]'])),
+    );
+    const { post } = setup({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' });
+    const [meta] = await events(await post('/api/chat', CHAT));
+    expect(meta).toMatchObject({ provider: 'openrouter', model: 'meta-llama/llama-3.3-70b-instruct:free' });
+  });
+
+  it('reports the configured id when the provider only names the model after it has started writing', async () => {
+    // The name is fixed when the first text arrives; a later one comes too late for the meta event.
+    const late = JSON.stringify({ model: 'named/too-late', choices: [{ delta: { content: ' there' } }] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => upstream([delta('Hi'), late, '[DONE]'])),
+    );
+    const { post } = setup({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' });
+    const [meta] = await events(await post('/api/chat', CHAT));
+    expect(meta).toMatchObject({ provider: 'openrouter', model: 'openrouter/free' });
+  });
+
+  it('takes the name from a chunk that arrives before the first text', async () => {
+    const roleOnly = JSON.stringify({ model: 'named/early', choices: [{ delta: { role: 'assistant' } }] });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => upstream([roleOnly, delta('Hi'), '[DONE]'])),
+    );
+    const { post } = setup({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' });
+    const [meta] = await events(await post('/api/chat', CHAT));
+    expect(meta).toMatchObject({ model: 'named/early' });
+  });
+
+  it('keeps the configured model id when the provider names none, or names something that is not a model id', async () => {
+    for (const named of [undefined, '', '<img src=x onerror=alert(1)>', 'x'.repeat(200)]) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () =>
+          upstream([JSON.stringify({ model: named, choices: [{ delta: { content: 'Hi' } }] }), '[DONE]']),
+        ),
+      );
+      const { post } = setup(GROQ);
+      const [meta] = await events(await post('/api/chat', CHAT));
+      expect(meta).toMatchObject({ provider: 'groq', model: 'groq-model' });
+    }
+  });
+
   it('sends an error event when the provider fails after it has started answering', async () => {
     vi.stubGlobal(
       'fetch',
@@ -409,13 +461,48 @@ describe('Quota', () => {
     expect(storage.map.get('total')).toBe(1);
   });
 
+  it('schedules its clean-up as soon as it stores anything, even if it is only asked what is left', async () => {
+    const storage = fakeStorage();
+    const quota = new Quota({ storage } as never, {} as never);
+    // A health check creates the day's salt without counting a request.
+    await quota.peek('a', 5, 100);
+    expect(storage.map.size).toBe(1);
+    expect(storage.alarmTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('gives an object that has a salt but no clean-up scheduled one the next time it wakes up', async () => {
+    // Storage as an earlier version could leave it: a salt, written by a health check, and no alarm.
+    const storage = fakeStorage();
+    storage.map.set('salt', 'a'.repeat(32));
+    const quota = new Quota({ storage } as never, {} as never);
+    await quota.peek('a', 5, 100);
+    expect(storage.alarmTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('tries again when scheduling the clean-up fails', async () => {
+    const storage = fakeStorage();
+    const setAlarm = storage.setAlarm;
+    storage.setAlarm = async () => {
+      throw new Error('storage unavailable');
+    };
+    const quota = new Quota({ storage } as never, {} as never);
+    await expect(quota.peek('a', 5, 100)).rejects.toThrow('storage unavailable');
+    expect(storage.alarmTime()).toBeNull();
+
+    storage.setAlarm = setAlarm;
+    await quota.peek('a', 5, 100);
+    expect(storage.alarmTime()).toBeGreaterThan(Date.now());
+  });
+
   it('schedules its own clean-up once, and the alarm deletes everything', async () => {
     const storage = fakeStorage();
     const quota = new Quota({ storage } as never, {} as never);
     await quota.take('a', 5, 100);
     const first = storage.alarmTime();
     expect(first).toBeGreaterThan(Date.now());
+    await new Promise((resolve) => setTimeout(resolve, 3));
     await quota.take('a', 5, 100);
+    await quota.peek('b', 5, 100);
     expect(storage.alarmTime()).toBe(first);
 
     await quota.alarm();

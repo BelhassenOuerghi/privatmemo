@@ -150,11 +150,19 @@ function payload(
 
 export interface OpenedStream {
   provider: Provider;
+  /**
+   * The model that is answering, as the provider names it. A router such as OpenRouter's free tier picks
+   * the model itself, so this can differ from the configured id, which is used when the provider says nothing.
+   */
+  model: string;
   /** Text deltas as the model writes them. Throws a `ProviderError` if the reply breaks off or goes quiet. */
   deltas: AsyncGenerator<string>;
   /** Filled in once the stream ends, if the provider reported token counts. */
   usage: () => TokenUsage | undefined;
 }
+
+/** What a model name may look like. The name comes from outside and is shown in the app, so anything else is ignored. */
+const MODEL_NAME = /^[\w@.:/-]{1,120}$/;
 
 /** Opens one provider's stream and waits until it has produced its first piece of reply text. */
 async function openOne(
@@ -188,6 +196,7 @@ async function openOne(
   const events = sseData(response.body)[Symbol.asyncIterator]();
   let usage: TokenUsage | undefined;
   let finished = false;
+  let answeredBy: string | undefined;
 
   /** The next piece of text, or null when the provider says the reply is complete. */
   const nextText = async (timeoutMs: number): Promise<string | null> => {
@@ -203,6 +212,7 @@ async function openOne(
       const chunk = readProviderChunk(next.value);
       if (chunk.error) throw fail(response.status, 'error during reply');
       if (chunk.usage) usage = chunk.usage;
+      if (!answeredBy && chunk.model && MODEL_NAME.test(chunk.model)) answeredBy = chunk.model;
       if (chunk.text) return chunk.text;
       if (chunk.finished) {
         finished = true;
@@ -227,7 +237,10 @@ async function openOne(
     if (!finished) throw fail(response.status, 'ended early');
   })();
 
-  return { provider, deltas, usage: () => usage };
+  // The name is taken from the chunks read so far, up to the first piece of text. OpenAI-compatible
+  // streams are documented to carry `model` in every chunk; if a provider only names it later, the
+  // configured id is reported instead. This has not been checked against a live provider yet.
+  return { provider, model: answeredBy ?? provider.model, deltas, usage: () => usage };
 }
 
 /**
