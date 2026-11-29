@@ -17,12 +17,12 @@ It is free, open source and non-commercial, and it is designed to run entirely o
 
 This file only claims what is merged.
 
-| Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                       |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                      |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns: built, with [results](apps/web/benchmark/RESULTS.md). The app's extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider |
-| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                                               | Planned ([#10](../../issues/10), [#11](../../issues/11))                                                                                                                                     |
-| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                             |
+| Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                                  |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns: built, with [results](apps/web/benchmark/RESULTS.md). The app's extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider             |
+| 3. Trained models | A recall ranker and a "worth remembering" classifier, run in the browser                                               | The ranker is learned and evaluated on the benchmark, with [results](research/ranker/RESULTS.md); it is not in the app yet ([#28](../../issues/28)). The classifier is planned ([#10](../../issues/10)). |
+| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                                         |
 
 One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 
@@ -80,6 +80,14 @@ The first part of the benchmark is in: retrieval over the raw turns of [LoCoMo](
 - One choice was made after seeing results, and the report says so: each turn is searched with its speaker's name in front, as is usual for dialogue. With the bare text the sentence model does worse against BM25, not better.
 - What it does not say yet: how the app's extracted memories compare with raw turns, and whether a model then answers correctly. Both need a model provider and are the rest of this stage.
 
+### What a learned ranker says
+
+The benchmark's scores were used to learn the weights that the app sets by hand. The [results](research/ranker/RESULTS.md) are from conversations the ranker did not see: each of the ten is scored by a ranker fitted on the other nine.
+
+- **A learned combination of word matching and the sentence model beats the best single method**, at the top 4 the app takes and beyond, by more than the noise between conversations. Fusing the two by rank did not; weighting their scores does.
+- **The data gives recency no positive weight**, where the app's formula gives it a fifth of the score.
+- It is a ranker for raw conversation turns, and it is not in the app. The app ranks extracted statements with an importance each, which this data does not have. Whether the weights carry over is the open question ([#28](../../issues/28)).
+
 ### What is hand-set, and will be measured
 
 The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. The similarity cut-offs are fitted on a small hand-written set with no held-out split. Stages 2 and 3 exist to measure and replace them.
@@ -109,6 +117,7 @@ It works with no keys and without the model: replies are scripted, memories are 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
 pnpm fetch-benchmark-data && pnpm benchmark   # rerun the retrieval benchmark (about four minutes)
+pnpm research:ranker   # export the benchmark's scores, fit the ranker, evaluate it (needs uv)
 pnpm e2e            # browser tests against the built app (see e2e/README.md)
 ```
 
@@ -135,6 +144,7 @@ After that, a push to `main` deploys automatically once CI has passed, provided 
 | [`packages/core`](packages/core) | The memory engine. Pure TypeScript, no DOM, no network.                                                |
 | [`apps/api`](apps/api)           | The Cloudflare Worker: model proxy with fallback, extraction endpoint, daily quota.                    |
 | [`e2e`](e2e)                     | Browser tests against the built app, served by the Worker.                                             |
+| [`research`](research)           | Python: models trained on the benchmark's data, with their evaluation.                                 |
 | [`apps/web`](apps/web)           | The web app: landing page, companions, chat with the Memory Inspector, memory page, export and import. |
 
 ## How it is developed
