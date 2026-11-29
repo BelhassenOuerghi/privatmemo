@@ -18,8 +18,7 @@ function summary(message: StoredMessage): string {
 }
 
 export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
-  const { data, pending, notice, dismissNotice, send } = useApp();
-  const [draft, setDraft] = useState('');
+  const { data, pending, notice, dismissNotice, send, draft, setDraft } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 

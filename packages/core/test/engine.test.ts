@@ -320,6 +320,18 @@ describe('export file', () => {
     expect(result.data.exportedAt).toBe('2026-11-29T00:00:00.000Z');
   });
 
+  it('rejects timestamps that a date cannot hold', () => {
+    const withStamp = (createdAt: number) => ({
+      ...data,
+      messages: [{ id: 'm1', companionId: 'mira', role: 'user', text: 'Hi', createdAt }],
+    });
+    expect(parseExport(withStamp(NOW)).ok).toBe(true);
+    // A fraction, a negative value, and a value so large that adding one to it changes nothing.
+    for (const createdAt of [NOW + 0.5, -1, 2 ** 53, Number.MAX_VALUE]) {
+      expect(parseExport(withStamp(createdAt)).ok, String(createdAt)).toBe(false);
+    }
+  });
+
   it('rejects other files with a reason a person can act on', () => {
     expect(parseExport('not json')).toEqual({ ok: false, error: 'This file is not valid JSON.' });
     expect(parseExport({ hello: 'world' })).toEqual({

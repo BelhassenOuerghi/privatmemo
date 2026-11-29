@@ -7,8 +7,9 @@ const PORT = 8799;
  * under `wrangler dev`, with its real security headers. Build first (`pnpm build`), and run
  * `pnpm fetch-model` if the tests for recall by meaning should run.
  *
- * No model provider is configured here, so every reply is the scripted one. Everything else
- * is real: storage, the memory engine, the sentence model, the Content-Security-Policy.
+ * No model provider is configured here, so replies are the scripted ones unless a test puts a
+ * stand-in model in front of the page. Everything else is real: storage, the memory engine,
+ * the sentence model, the Content-Security-Policy.
  */
 export default defineConfig({
   testDir: './tests',
