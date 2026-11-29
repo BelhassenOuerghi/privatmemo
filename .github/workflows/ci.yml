@@ -222,7 +222,8 @@ jobs:
       - name: Export the features
         run: pnpm benchmark:features
 
-      - uses: astral-sh/setup-uv@v10
+      # This action publishes exact versions only, with no moving major tag.
+      - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
           cache-dependency-glob: research/uv.lock
