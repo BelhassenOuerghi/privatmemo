@@ -21,6 +21,12 @@ export interface Embedder {
   readonly id: string;
   readonly dim: number;
   readonly calibration: SimilarityCalibration;
+  /**
+   * Whether its vectors are kept with the memories. False for an embedder cheap enough to run
+   * again every turn: its vectors are used for that turn and dropped, so a turn that falls back
+   * to it never overwrites the stored vectors of a better embedder.
+   */
+  readonly storesVectors: boolean;
   embed(texts: string[]): Promise<number[][]>;
 }
 
@@ -137,6 +143,8 @@ export class HashingEmbedder implements Embedder {
   readonly id: string;
   readonly dim: number;
   readonly calibration = HASHING_CALIBRATION;
+  /** Hashing a sentence takes microseconds, so there is nothing to gain from storing the result. */
+  readonly storesVectors = false;
 
   constructor(dim = 384) {
     this.dim = dim;

@@ -34,6 +34,8 @@ export interface ChatDeps {
   store: AppStore;
   api: ApiClient;
   embedder: Embedder;
+  /** Used for the rest of a turn if `embedder` fails. Without it, such a turn fails. */
+  fallbackEmbedder?: Embedder;
   /**
    * The time in milliseconds. It must never return the same value twice: the message, its reply and
    * anything stored in between are ordered by it. See `monotonicClock`.
@@ -112,7 +114,7 @@ export function relatedKnown(
 }
 
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
-  const { store, api, embedder } = deps;
+  const { store, api } = deps;
   const startedAt = deps.now();
   const text = input.text.trim();
   const companionId = input.companion.id;
@@ -126,9 +128,17 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   };
   await store.saveMessage(userMessage);
 
-  // 1. Recall.
-  const embedded = await ensureEmbedded(embedder, input.memories);
-  const [queryVector = []] = await embedder.embed([text]);
+  // 1. Recall. One embedder serves the whole turn, so its vectors are only ever compared with
+  // each other. If it fails here, before anything depends on it, the turn starts over with the fallback.
+  const embedTurn = async (embedder: Embedder) => {
+    const embedded = await ensureEmbedded(embedder, input.memories);
+    const [queryVector = []] = await embedder.embed([text]);
+    return { embedder, embedded, queryVector };
+  };
+  const { embedder, embedded, queryVector } = await embedTurn(deps.embedder).catch((error) => {
+    if (!deps.fallbackEmbedder || deps.fallbackEmbedder === deps.embedder) throw error;
+    return embedTurn(deps.fallbackEmbedder);
+  });
   const ranked = retrieve(queryVector, embedded.memories, {
     now: startedAt,
     model: embedder.id,
@@ -232,7 +242,10 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       extraction = 'rules';
     }
   }
-  const candidateVectors = candidates.length > 0 ? await embedder.embed(candidates.map((c) => c.text)) : [];
+  // If the embedder fails this late, the new memories are stored without a vector and get one on
+  // the next turn. Only the check for near-repeats is lost for this message.
+  const candidateVectors =
+    candidates.length > 0 ? await embedder.embed(candidates.map((c) => c.text)).catch(() => []) : [];
   const learned = reconcile(
     embedded.memories,
     candidates.map((cand, index) => {
@@ -255,11 +268,22 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       startedAt,
     ).map((memory) => [memory.id, memory]),
   );
+  // Vectors from an embedder that does not store them were for this turn only. Each memory goes
+  // back to storage with the vector it had before, so falling back never overwrites the model's vectors.
+  const storedVector = new Map(input.memories.map((memory) => [memory.id, memory.embedding]));
+  const forStorage = (memory: Memory): Memory => {
+    if (embedder.storesVectors) return memory;
+    const { embedding: _turnOnly, ...rest } = memory;
+    const kept = storedVector.get(memory.id);
+    return kept ? { ...rest, embedding: kept } : rest;
+  };
   const memories = learned.memories.map((memory) => {
     const bumped = recalled.get(memory.id);
-    return bumped && memory.status === 'active'
-      ? { ...memory, recallCount: bumped.recallCount, lastRecalledAt: startedAt }
-      : memory;
+    return forStorage(
+      bumped && memory.status === 'active'
+        ? { ...memory, recallCount: bumped.recallCount, lastRecalledAt: startedAt }
+        : memory,
+    );
   });
 
   const replacedByNewId = new Map(learned.replaced.map(({ old, by }) => [by.id, old]));
@@ -305,7 +329,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
 
   // Persist only what changed.
   const changedIds = new Set<string>([
-    ...embedded.changed.map((memory) => memory.id),
+    ...(embedder.storesVectors ? embedded.changed.map((memory) => memory.id) : []),
     ...ranked.map((item) => item.memory.id),
     ...learned.added.map((memory) => memory.id),
     ...learned.replaced.map(({ old }) => old.id),
