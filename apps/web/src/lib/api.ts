@@ -15,13 +15,15 @@ export type ChatOutcome =
       providerLabel: string;
       model: string;
       usage?: TokenUsage;
-      /** True when the model stopped before finishing. */
+      /** True when the reply was cut off: the model stopped early or the connection went quiet. */
       truncated: boolean;
     }
   | {
       kind: 'unavailable';
       /** `no_model`: none configured or all down. `quota`: daily budget used. `offline`: the API could not be reached. */
       reason: 'no_model' | 'quota' | 'offline';
+      /** Whether the request left the browser. False only when the server could not be reached. */
+      posted: boolean;
       resetsAt?: string;
     };
 
@@ -47,32 +49,60 @@ export interface ApiClient {
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
+export interface ApiClientOptions {
+  base?: string;
+  /** Give up on a reply when nothing has arrived for this long. A stalled stream must not block the app. */
+  idleTimeoutMs?: number;
+}
+
 const JSON_HEADERS = { 'content-type': 'application/json' };
+const IDLE = Symbol('idle');
+
+/** Resolves with the promise's value, or with `IDLE` if it takes longer than `ms`. */
+function orIdle<T>(promise: Promise<T>, ms: number): Promise<T | typeof IDLE> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(IDLE), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 export function createApiClient(
   fetchImpl: FetchLike = (input, init) => fetch(input, init),
-  base = '',
+  options: ApiClientOptions = {},
 ): ApiClient {
+  const { base = '', idleTimeoutMs = 30_000 } = options;
+
   return {
     async chat(messages, onDelta) {
+      const controller = new AbortController();
       let response: Response;
       try {
         response = await fetchImpl(`${base}/api/chat`, {
           method: 'POST',
           headers: JSON_HEADERS,
           body: JSON.stringify({ messages }),
+          signal: controller.signal,
         });
       } catch {
-        return { kind: 'unavailable', reason: 'offline' };
+        return { kind: 'unavailable', reason: 'offline', posted: false };
       }
 
       if (response.status === 429) {
         const body = (await response.json().catch(() => ({}))) as { resetsAt?: string };
         return body.resetsAt
-          ? { kind: 'unavailable', reason: 'quota', resetsAt: body.resetsAt }
-          : { kind: 'unavailable', reason: 'quota' };
+          ? { kind: 'unavailable', reason: 'quota', posted: true, resetsAt: body.resetsAt }
+          : { kind: 'unavailable', reason: 'quota', posted: true };
       }
-      if (!response.ok || !response.body) return { kind: 'unavailable', reason: 'no_model' };
+      if (!response.ok || !response.body) return { kind: 'unavailable', reason: 'no_model', posted: true };
 
       let text = '';
       let provider = 'unknown';
@@ -81,9 +111,20 @@ export function createApiClient(
       let usage: TokenUsage | undefined;
       let truncated = false;
 
+      const events = sseData(response.body)[Symbol.asyncIterator]();
       try {
-        for await (const payload of sseData(response.body)) {
-          const event = decodeEvent(payload);
+        for (;;) {
+          const next = await orIdle(events.next(), idleTimeoutMs);
+          if (next === IDLE) {
+            // Nothing for too long: keep what arrived and stop waiting.
+            truncated = true;
+            controller.abort();
+            void events.return(undefined).catch(() => {});
+            break;
+          }
+          if (next.done) break;
+
+          const event = decodeEvent(next.value);
           if (!event) continue;
           if (event.type === 'meta') {
             provider = event.provider;
@@ -103,7 +144,7 @@ export function createApiClient(
       }
 
       // A stream that broke before writing anything is as good as no model.
-      if (text.trim() === '') return { kind: 'unavailable', reason: 'no_model' };
+      if (text.trim() === '') return { kind: 'unavailable', reason: 'no_model', posted: true };
       const outcome: ChatOutcome = { kind: 'reply', text, provider, providerLabel, model, truncated };
       if (usage) outcome.usage = usage;
       return outcome;

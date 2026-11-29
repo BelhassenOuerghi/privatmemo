@@ -38,14 +38,20 @@ export interface Trace {
   completionTokens: number;
   /** True when the token counts are the app's estimate, not the provider's own numbers. */
   tokensEstimated: boolean;
+  /** True when the reply was cut off: the model stopped early or the connection went quiet. */
+  truncated: boolean;
 }
 
 /** Everything the Memory Inspector shows for one reply. */
 export interface Inspection {
   used: UsedMemory[];
   saved: SavedMemory[];
-  /** What was sent to the model, by part. Null when nothing was sent. */
+  /** The prompt that left the browser, by part. Null only when the request never left (offline). */
   sent: PromptBreakdown | null;
+  /** `answered`: a model wrote the reply. `no-reply`: the prompt was sent but no model answered. `not-sent`: it never left. */
+  delivery: 'answered' | 'no-reply' | 'not-sent';
+  /** The second request, for memory extraction: the message plus this many related known memories. Null when not made. */
+  extractionRequest: { knownCount: number; tokens: number } | null;
   trace: Trace;
   /** How memories were extracted from the user's message. */
   extraction: 'model' | 'rules' | 'skipped';
@@ -88,6 +94,27 @@ export interface AppStore {
 
 const clone = <T>(value: T): T => structuredClone(value);
 
+const byTimeThenId = <T extends { createdAt: number; id: string }>(a: T, b: T) =>
+  a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+
+/**
+ * Puts loaded data in one fixed order, whatever order the backend returned it in:
+ * messages and memories oldest first (ties broken by id), companions with the
+ * starters first and then by name. Every store returns its data through this,
+ * so the app looks the same after a reload and tests on one store hold for the other.
+ */
+export function orderData(data: AppData): AppData {
+  return {
+    profile: data.profile,
+    companions: [...data.companions].sort(
+      (a, b) =>
+        Number(b.starter) - Number(a.starter) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+    ),
+    messages: [...data.messages].sort(byTimeThenId),
+    memories: [...data.memories].sort(byTimeThenId),
+  };
+}
+
 export class InMemoryStore implements AppStore {
   private profile: Profile | null = null;
   private companions = new Map<string, Persona>();
@@ -95,12 +122,14 @@ export class InMemoryStore implements AppStore {
   private memories = new Map<string, Memory>();
 
   async load(): Promise<AppData> {
-    return clone({
-      profile: this.profile,
-      companions: [...this.companions.values()],
-      messages: [...this.messages.values()].sort((a, b) => a.createdAt - b.createdAt),
-      memories: [...this.memories.values()].sort((a, b) => a.createdAt - b.createdAt),
-    });
+    return clone(
+      orderData({
+        profile: this.profile,
+        companions: [...this.companions.values()],
+        messages: [...this.messages.values()],
+        memories: [...this.memories.values()],
+      }),
+    );
   }
 
   async saveProfile(profile: Profile): Promise<void> {

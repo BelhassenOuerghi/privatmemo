@@ -8,7 +8,8 @@
  *    known (add, reinforce or replace).
  *
  * Every step is recorded in an `Inspection` stored with the reply, which is
- * what the Memory Inspector shows.
+ * what the Memory Inspector shows. Anything that leaves the browser is
+ * recorded there: the prompt for the reply, and the extraction request.
  */
 import {
   buildPrompt,
@@ -52,13 +53,17 @@ export interface SendInput {
 export interface SendResult {
   userMessage: StoredMessage;
   reply: StoredMessage;
-  /** The full memory list after this turn. */
+  /** The memories this turn added or changed: re-embedded, recalled, added, replaced or reinforced. */
+  changedMemories: Memory[];
+  /** The full memory list after this turn, as computed from the list that was passed in. */
   memories: Memory[];
   /** Set when the model could not be used, so the UI can explain why. */
   unavailable?: Extract<ChatOutcome, { kind: 'unavailable' }>;
 }
 
-const MAX_KNOWN_FOR_EXTRACTION = 30;
+/** Only memories at least this similar to the message are offered to the extractor as candidates for replacement. */
+const MIN_SIMILARITY_FOR_EXTRACTION = 0.2;
+const MAX_KNOWN_FOR_EXTRACTION = 8;
 
 /** Gives every active memory a vector from the current embedder, re-embedding ones made by another. */
 export async function ensureEmbedded(
@@ -80,13 +85,17 @@ export async function ensureEmbedded(
   };
 }
 
-function closestKnown(queryVector: readonly number[], memories: readonly Memory[]): KnownMemory[] {
+/**
+ * The known memories that go to the extractor with the message, so it can say
+ * "this replaces that". Only memories related to the message are sent: an
+ * unrelated memory cannot be contradicted by it, and has no reason to leave
+ * the browser.
+ */
+export function relatedKnown(queryVector: readonly number[], memories: readonly Memory[]): KnownMemory[] {
   return memories
-    .filter((memory) => memory.status === 'active')
-    .map((memory) => ({
-      memory,
-      similarity: memory.embedding ? cosine(queryVector, memory.embedding.vector) : 0,
-    }))
+    .filter((memory) => memory.status === 'active' && memory.embedding)
+    .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
+    .filter(({ similarity }) => similarity >= MIN_SIMILARITY_FOR_EXTRACTION)
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, MAX_KNOWN_FOR_EXTRACTION)
     .map(({ memory }) => {
@@ -100,10 +109,11 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   const { store, api, embedder } = deps;
   const startedAt = deps.now();
   const text = input.text.trim();
+  const companionId = input.companion.id;
 
   const userMessage: StoredMessage = {
     id: deps.newId(),
-    companionId: input.companion.id,
+    companionId,
     role: 'user',
     text,
     createdAt: startedAt,
@@ -124,15 +134,81 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     userMessage: text,
   });
   const outcome = await api.chat(prompt.messages, input.onDelta);
-  const modelReplied = outcome.kind === 'reply';
+  // Taken as soon as the stream ends, so "reply time" does not include memory extraction.
+  const repliedAt = deps.now();
+  const posted = outcome.kind === 'reply' || outcome.posted;
+
+  const trace: Trace =
+    outcome.kind === 'reply'
+      ? {
+          provider: outcome.provider,
+          providerLabel: outcome.providerLabel,
+          model: outcome.model,
+          latencyMs: repliedAt - startedAt,
+          promptTokens: outcome.usage?.promptTokens ?? prompt.breakdown.totalTokens,
+          completionTokens: outcome.usage?.completionTokens ?? estimateTokens(outcome.text),
+          tokensEstimated: !outcome.usage,
+          truncated: outcome.truncated,
+        }
+      : {
+          provider: 'scripted',
+          providerLabel: 'Scripted reply (no model)',
+          latencyMs: repliedAt - startedAt,
+          promptTokens: 0,
+          completionTokens: 0,
+          tokensEstimated: false,
+          truncated: false,
+        };
+
+  let inspection: Inspection = {
+    used: ranked.map((item) => ({
+      memoryId: item.memory.id,
+      text: item.memory.text,
+      type: item.memory.type,
+      relevance: item.relevance,
+      recency: item.recency,
+      importance: item.importance,
+      score: item.score,
+    })),
+    saved: [],
+    // The prompt left the browser whenever the request was posted, whether or not a model answered.
+    sent: posted ? prompt.breakdown : null,
+    delivery: outcome.kind === 'reply' ? 'answered' : posted ? 'no-reply' : 'not-sent',
+    extractionRequest: null,
+    trace,
+    extraction: 'skipped',
+    embedder: embedder.id,
+  };
+
+  // A reply written by a model is saved before learning starts, so a reload or a
+  // failure during extraction cannot lose a reply that is already on screen.
+  let reply: StoredMessage | null = null;
+  if (outcome.kind === 'reply') {
+    reply = {
+      id: deps.newId(),
+      companionId,
+      role: 'assistant',
+      text: outcome.text,
+      createdAt: repliedAt,
+      inspection,
+    };
+    await store.saveMessage(reply);
+  }
 
   // 3. Learn.
   let candidates: MemoryCandidate[] = [];
   let extraction: Inspection['extraction'] = 'skipped';
+  let extractionRequest: Inspection['extractionRequest'] = null;
   if (salience(text).worthRemembering) {
-    const viaModel = modelReplied
-      ? await api.extract(text, closestKnown(queryVector, embedded.memories))
-      : null;
+    let viaModel: MemoryCandidate[] | null = null;
+    if (outcome.kind === 'reply') {
+      const known = relatedKnown(queryVector, embedded.memories);
+      extractionRequest = {
+        knownCount: known.length,
+        tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
+      };
+      viaModel = await api.extract(text, known);
+    }
     if (viaModel) {
       candidates = viaModel;
       extraction = 'model';
@@ -148,7 +224,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       const vector = candidateVectors[index];
       return vector ? { ...cand, embedding: { model: embedder.id, vector } } : cand;
     }),
-    { now: startedAt, companionId: input.companion.id, messageId: userMessage.id, newId: deps.newId },
+    { now: startedAt, companionId, messageId: userMessage.id, newId: deps.newId },
   );
 
   // Recalled memories get their statistics updated, unless this turn replaced them.
@@ -188,62 +264,25 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       }),
     ),
   ];
+  inspection = { ...inspection, saved, extraction, extractionRequest };
 
-  const finishedAt = deps.now();
-  let replyText: string;
-  let trace: Trace;
-  if (outcome.kind === 'reply') {
-    replyText = outcome.text;
-    trace = {
-      provider: outcome.provider,
-      providerLabel: outcome.providerLabel,
-      model: outcome.model,
-      latencyMs: finishedAt - startedAt,
-      promptTokens: outcome.usage?.promptTokens ?? prompt.breakdown.totalTokens,
-      completionTokens: outcome.usage?.completionTokens ?? estimateTokens(outcome.text),
-      tokensEstimated: !outcome.usage,
-    };
-  } else {
-    replyText = demoReply({
-      userName: input.userName,
-      saved: learned.added.map((memory) => memory.text),
-      used: ranked.map((item) => item.memory.text),
-    });
-    trace = {
-      provider: 'scripted',
-      providerLabel: 'Scripted reply (no model)',
-      latencyMs: finishedAt - startedAt,
-      promptTokens: 0,
-      completionTokens: 0,
-      tokensEstimated: false,
-    };
-  }
+  const finalReply: StoredMessage = reply
+    ? { ...reply, inspection }
+    : {
+        id: deps.newId(),
+        companionId,
+        role: 'assistant',
+        // With no model, the reply itself reports what the memory system did.
+        text: demoReply({
+          userName: input.userName,
+          saved: learned.added.map((memory) => memory.text),
+          used: ranked.map((item) => item.memory.text),
+        }),
+        createdAt: deps.now(),
+        inspection,
+      };
 
-  const reply: StoredMessage = {
-    id: deps.newId(),
-    companionId: input.companion.id,
-    role: 'assistant',
-    text: replyText,
-    createdAt: finishedAt,
-    inspection: {
-      used: ranked.map((item) => ({
-        memoryId: item.memory.id,
-        text: item.memory.text,
-        type: item.memory.type,
-        relevance: item.relevance,
-        recency: item.recency,
-        importance: item.importance,
-        score: item.score,
-      })),
-      saved,
-      sent: modelReplied ? prompt.breakdown : null,
-      trace,
-      extraction,
-      embedder: embedder.id,
-    },
-  };
-
-  // Persist only what changed: re-embedded, recalled, added, replaced or reinforced memories.
+  // Persist only what changed.
   const changedIds = new Set<string>([
     ...embedded.changed.map((memory) => memory.id),
     ...ranked.map((item) => item.memory.id),
@@ -251,10 +290,11 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     ...learned.replaced.map(({ old }) => old.id),
     ...learned.reinforced.map((memory) => memory.id),
   ]);
-  await store.saveMemories(memories.filter((memory) => changedIds.has(memory.id)));
-  await store.saveMessage(reply);
+  const changedMemories = memories.filter((memory) => changedIds.has(memory.id));
+  await store.saveMemories(changedMemories);
+  await store.saveMessage(finalReply);
 
-  const result: SendResult = { userMessage, reply, memories };
+  const result: SendResult = { userMessage, reply: finalReply, changedMemories, memories };
   if (outcome.kind === 'unavailable') result.unavailable = outcome;
   return result;
 }

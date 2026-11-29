@@ -55,7 +55,7 @@ describe('chat', () => {
 
   it('treats a stream with no text as no model', async () => {
     const outcome = await createApiClient(async () => eventStream([meta, { type: 'done' }])).chat(messages);
-    expect(outcome).toEqual({ kind: 'unavailable', reason: 'no_model' });
+    expect(outcome).toEqual({ kind: 'unavailable', reason: 'no_model', posted: true });
   });
 
   it('reports the daily quota with its reset time', async () => {
@@ -65,6 +65,7 @@ describe('chat', () => {
     expect(await createApiClient(async () => response).chat(messages)).toEqual({
       kind: 'unavailable',
       reason: 'quota',
+      posted: true,
       resetsAt: '2026-11-30T00:00:00.000Z',
     });
   });
@@ -74,11 +75,54 @@ describe('chat', () => {
     expect(await createApiClient(async () => noModel).chat(messages)).toEqual({
       kind: 'unavailable',
       reason: 'no_model',
+      posted: true,
     });
     const offline = async () => {
       throw new TypeError('Failed to fetch');
     };
-    expect(await createApiClient(offline).chat(messages)).toEqual({ kind: 'unavailable', reason: 'offline' });
+    expect(await createApiClient(offline).chat(messages)).toEqual({
+      kind: 'unavailable',
+      reason: 'offline',
+      posted: false,
+    });
+  });
+});
+
+describe('a stream that goes quiet', () => {
+  /** Sends the given events and then never sends anything else and never closes. */
+  function stalled(events: ChatEvent[]): Response {
+    const encoder = new TextEncoder();
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const event of events) controller.enqueue(encoder.encode(encodeEvent(event)));
+        },
+      }),
+      { status: 200 },
+    );
+  }
+
+  it('returns what arrived, marked as cut off, instead of waiting forever', async () => {
+    const client = createApiClient(async () => stalled([meta, { type: 'delta', text: 'Half an ans' }]), {
+      idleTimeoutMs: 30,
+    });
+    expect(await client.chat(messages)).toMatchObject({
+      kind: 'reply',
+      text: 'Half an ans',
+      truncated: true,
+    });
+  });
+
+  it('reports no model when nothing arrived at all', async () => {
+    const client = createApiClient(async () => stalled([meta]), { idleTimeoutMs: 30 });
+    expect(await client.chat(messages)).toEqual({ kind: 'unavailable', reason: 'no_model', posted: true });
+  });
+
+  it('passes an abort signal, so the browser can drop the connection', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => stalled([meta]));
+    await createApiClient(fetchMock, { idleTimeoutMs: 30 }).chat(messages);
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(init?.signal?.aborted).toBe(true);
   });
 });
 

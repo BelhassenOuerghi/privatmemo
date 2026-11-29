@@ -7,7 +7,8 @@ import { InMemoryStore, type StoredMessage } from '../src/storage/store';
 const mira = STARTER_PERSONAS[0];
 if (!mira) throw new Error('missing starter persona');
 
-const NO_MODEL: ChatOutcome = { kind: 'unavailable', reason: 'no_model' };
+const NO_MODEL: ChatOutcome = { kind: 'unavailable', reason: 'no_model', posted: true };
+const OFFLINE: ChatOutcome = { kind: 'unavailable', reason: 'offline', posted: false };
 
 function fakeApi(
   overrides: Partial<ApiClient> = {},
@@ -80,7 +81,10 @@ describe('sendMessage without a model', () => {
     expect(inspection?.extraction).toBe('rules');
     expect(inspection?.saved.map((s) => s.change)).toEqual(['new', 'new']);
     expect(inspection?.used).toEqual([]);
-    expect(inspection?.sent).toBeNull();
+    // The prompt was posted even though no model answered, and the record says so.
+    expect(inspection?.sent?.totalTokens).toBeGreaterThan(0);
+    expect(inspection?.delivery).toBe('no-reply');
+    expect(inspection?.extractionRequest).toBeNull();
     expect(inspection?.trace.provider).toBe('scripted');
 
     const stored = await store.load();
@@ -225,6 +229,135 @@ describe('sendMessage with a model', () => {
     const second = api.chatCalls[1] as { role: string; content: string }[];
     expect(second[0]?.content).toContain('- Wants to move into machine learning within a year (goal)');
     expect(second.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  });
+});
+
+describe('what leaves the browser is recorded', () => {
+  const reply: ChatOutcome = {
+    kind: 'reply',
+    text: 'Noted.',
+    provider: 'groq',
+    providerLabel: 'Groq',
+    model: 'some-model',
+    truncated: false,
+  };
+
+  it('records nothing as sent when the server could not be reached', async () => {
+    const { send } = setup(fakeApi({ chat: async () => OFFLINE }));
+    const inspection = (await send("I'm vegetarian.")).reply.inspection;
+    expect(inspection?.sent).toBeNull();
+    expect(inspection?.delivery).toBe('not-sent');
+    expect(inspection?.extractionRequest).toBeNull();
+    expect(inspection?.extraction).toBe('rules');
+  });
+
+  it('never offers unrelated memories to the extractor', async () => {
+    const api = fakeApi({ chat: async () => reply, extract: async () => [] });
+    const { send, state, deps } = setup(api);
+    const embedder = deps.embedder as HashingEmbedder;
+    state.memories = [
+      'Takes medication for anxiety',
+      'Is going through a divorce',
+      'Is allergic to peanuts',
+    ].map(
+      (text, index): Memory => ({
+        id: `private-${index}`,
+        text,
+        type: 'fact',
+        importance: 0.9,
+        createdAt: 0,
+        recallCount: 0,
+        status: 'active',
+        companionId: 'mira',
+        embedding: { model: embedder.id, vector: embedder.embedOne(text) },
+      }),
+    );
+
+    const result = await send('I want to learn the violin this year.');
+    expect(api.extractCalls).toEqual([{ message: 'I want to learn the violin this year.', known: [] }]);
+    expect(result.reply.inspection?.extractionRequest).toEqual({ knownCount: 0, tokens: expect.any(Number) });
+    expect(result.reply.inspection?.delivery).toBe('answered');
+  });
+
+  it('offers a related memory, and counts it in the record', async () => {
+    const api = fakeApi({
+      chat: async () => reply,
+      extract: async (message) =>
+        message === 'I live in Lisbon.'
+          ? [{ text: 'Lives in Lisbon', type: 'fact', importance: 0.66, attribute: 'location' }]
+          : [],
+    });
+    const { send } = setup(api);
+    await send('I live in Lisbon.');
+    const result = await send('I moved from Lisbon to Berlin last month.');
+    const second = api.extractCalls[1] as { known: { text: string }[] };
+    expect(second.known.map((k) => k.text)).toEqual(['Lives in Lisbon']);
+    expect(result.reply.inspection?.extractionRequest?.knownCount).toBe(1);
+  });
+
+  it('makes no extraction request for small talk', async () => {
+    const api = fakeApi({ chat: async () => reply });
+    const { send } = setup(api);
+    const result = await send('ok thanks');
+    expect(api.extractCalls).toEqual([]);
+    expect(result.reply.inspection?.extractionRequest).toBeNull();
+  });
+});
+
+describe('a reply survives trouble after it was written', () => {
+  const reply: ChatOutcome = {
+    kind: 'reply',
+    text: 'Here is my answer.',
+    provider: 'groq',
+    providerLabel: 'Groq',
+    model: 'some-model',
+    truncated: false,
+  };
+
+  it('is already stored while extraction is still running', async () => {
+    let release: (value: null) => void = () => {};
+    const api = fakeApi({
+      chat: async () => reply,
+      extract: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    });
+    const { send, store } = setup(api);
+    const pending = send("I'm vegetarian.");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const during = await store.load();
+    expect(during.messages.map((m) => [m.role, m.text])).toEqual([
+      ['user', "I'm vegetarian."],
+      ['assistant', 'Here is my answer.'],
+    ]);
+
+    release(null);
+    const result = await pending;
+    expect(result.reply.inspection?.saved).toHaveLength(1);
+    expect((await store.load()).messages).toHaveLength(2);
+  });
+
+  it('is kept when saving memories fails', async () => {
+    const { send, store } = setup(fakeApi({ chat: async () => reply }));
+    store.saveMemories = async () => {
+      throw new Error('QuotaExceededError');
+    };
+    await expect(send("I'm vegetarian.")).rejects.toThrow('QuotaExceededError');
+    expect((await store.load()).messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+  });
+
+  it('records that it was cut off', async () => {
+    const { send } = setup(fakeApi({ chat: async () => ({ ...reply, truncated: true }) as ChatOutcome }));
+    expect((await send('Hello there, how are you?')).reply.inspection?.trace.truncated).toBe(true);
+  });
+
+  it('measures reply time up to the end of the stream, not the end of extraction', async () => {
+    // The test clock advances one second per reading: one at the start, one when the stream ends.
+    const api = fakeApi({ chat: async () => reply, extract: async () => [] });
+    const { send } = setup(api);
+    expect((await send("I'm vegetarian.")).reply.inspection?.trace.latencyMs).toBe(1000);
   });
 });
 
