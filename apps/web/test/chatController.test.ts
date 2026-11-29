@@ -1,7 +1,7 @@
 import { DEMO_NOTICE, type Embedder, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
-import { type ChatDeps, ensureEmbedded, sendMessage } from '../src/lib/chatController';
+import { type ChatDeps, ensureEmbedded, relatedKnown, sendMessage } from '../src/lib/chatController';
 import { InMemoryStore, type StoredMessage } from '../src/storage/store';
 
 const mira = STARTER_PERSONAS[0];
@@ -491,6 +491,31 @@ describe('similarity cut-offs', () => {
       const result = await send('I live in Lisbon, Portugal.');
       expect(active(result.memories)).toHaveLength(count);
     }
+  });
+});
+
+describe('relatedKnown', () => {
+  it('only compares vectors made by the embedder that made the query', () => {
+    const embedder = new HashingEmbedder();
+    const vector = embedder.embedOne('Lives in Lisbon');
+    const memory = (id: string, model: string): Memory => ({
+      id,
+      text: 'Lives in Lisbon',
+      type: 'fact',
+      importance: 0.7,
+      createdAt: 0,
+      recallCount: 0,
+      status: 'active',
+      companionId: 'mira',
+      embedding: { model, vector },
+    });
+    // Same numbers, same length, but one was made by another embedder: its numbers mean nothing here.
+    const known = relatedKnown(
+      vector,
+      [memory('mine', embedder.id), memory('other', 'another-model')],
+      embedder,
+    );
+    expect(known).toEqual([{ id: 'mine', text: 'Lives in Lisbon' }]);
   });
 });
 

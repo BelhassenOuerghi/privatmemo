@@ -91,21 +91,24 @@ export async function ensureEmbedded(
  * The known memories that go to the extractor with the message, so it can say
  * "this replaces that". Only memories related to the message are sent: an
  * unrelated memory cannot be contradicted by it, and has no reason to leave
- * the browser. How similar counts as related depends on the embedder, so the
- * cut-off is passed in.
+ * the browser. How similar counts as related depends on the embedder.
  */
 export function relatedKnown(
   queryVector: readonly number[],
   memories: readonly Memory[],
-  minSimilarity: number,
+  /** The embedder that made `queryVector`: its id, and how similar it counts as related. */
+  embedder: Pick<Embedder, 'id' | 'calibration'>,
 ): KnownMemory[] {
-  return memories
-    .filter((memory) => memory.status === 'active' && memory.embedding)
-    .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
-    .filter(({ similarity }) => similarity >= minSimilarity)
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, MAX_KNOWN_FOR_EXTRACTION)
-    .map(({ memory }) => ({ id: memory.id, text: memory.text }));
+  return (
+    memories
+      // Vectors from another embedder are not comparable with the query, whatever their length.
+      .filter((memory) => memory.status === 'active' && memory.embedding?.model === embedder.id)
+      .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
+      .filter(({ similarity }) => similarity >= embedder.calibration.related)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, MAX_KNOWN_FOR_EXTRACTION)
+      .map(({ memory }) => ({ id: memory.id, text: memory.text }))
+  );
 }
 
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
@@ -173,7 +176,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   const worthRemembering = salience(text).worthRemembering;
   const known =
     worthRemembering && outcome.kind === 'reply'
-      ? relatedKnown(queryVector, embedded.memories, embedder.calibration.related)
+      ? relatedKnown(queryVector, embedded.memories, embedder)
       : null;
   const extractionRequest: Inspection['extractionRequest'] = known && {
     known: known.map((memory) => ({ memoryId: memory.id, text: memory.text })),

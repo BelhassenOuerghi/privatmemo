@@ -10,6 +10,7 @@ import {
   demoReply,
   EXPORT_VERSION,
   greet,
+  HASHING_CALIBRATION,
   HashingEmbedder,
   isFading,
   type Memory,
@@ -115,7 +116,11 @@ describe('retrieve', () => {
 
   it('returns relevant active memories, best first, with their score parts', () => {
     const query = embedder.embedOne('How do I prepare for machine learning roles?');
-    const out = retrieve(query, memories, { now: NOW, model: embedder.id });
+    const out = retrieve(query, memories, {
+      now: NOW,
+      model: embedder.id,
+      minRelevance: embedder.calibration.minRelevance,
+    });
     expect(out.map((s) => s.memory.id)).toEqual(['ml']);
     const top = out[0];
     expect(top?.score).toBeCloseTo(
@@ -152,6 +157,7 @@ describe('reconcile', () => {
     companionId: 'mira',
     messageId: 'msg-1',
     newId: () => `new-${++counter}`,
+    duplicateThreshold: HASHING_CALIBRATION.duplicate,
   });
 
   it('adds new memories', () => {

@@ -10,6 +10,7 @@ import {
   createPersona,
   decodeEvent,
   extractCandidates,
+  HASHING_CALIBRATION,
   HashingEmbedder,
   isNegated,
   type Memory,
@@ -42,7 +43,12 @@ function memory(partial: Partial<Memory> & Pick<Memory, 'id' | 'text'>): Memory 
 }
 
 let counter = 0;
-const context = () => ({ now: NOW, companionId: 'mira', newId: () => `new-${++counter}` });
+const context = () => ({
+  now: NOW,
+  companionId: 'mira',
+  newId: () => `new-${++counter}`,
+  duplicateThreshold: HASHING_CALIBRATION.duplicate,
+});
 
 describe('slots are only filled from named values', () => {
   it('does not read idioms as a name', () => {
@@ -292,7 +298,13 @@ describe('HashingEmbedder signs', () => {
     );
     const message =
       'The quarterly spreadsheet has a broken formula in the totals column, so the budget summary shows an error and the invoice figures for the supplier do not add up at all.';
-    expect(retrieve(embedder.embedOne(message), known, { now: NOW, model: embedder.id })).toEqual([]);
+    expect(
+      retrieve(embedder.embedOne(message), known, {
+        now: NOW,
+        model: embedder.id,
+        minRelevance: embedder.calibration.minRelevance,
+      }),
+    ).toEqual([]);
   });
 });
 
