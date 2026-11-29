@@ -36,10 +36,14 @@ export class Quota extends DurableObject<Env> {
       if (!salt) {
         salt = hex(crypto.getRandomValues(new Uint8Array(16)));
         await this.ctx.storage.put({ salt });
-        // The clean-up is scheduled with the first thing stored, so an object that only ever
-        // answered "how much is left?" is deleted too.
+      }
+      // The clean-up is scheduled as soon as anything is stored, so an object that only ever answered
+      // "how much is left?" is deleted too. It is checked every time the object wakes up, so a salt
+      // without an alarm cannot last, and an alarm that is set is never moved.
+      if ((await this.ctx.storage.getAlarm()) === null) {
         await this.ctx.storage.setAlarm(Date.now() + TWO_DAYS_MS);
       }
+      // Remembered only once the alarm is in place: if scheduling failed, the next call tries again.
       this.salt = salt;
     }
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${this.salt}|${address}`));

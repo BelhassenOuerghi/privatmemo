@@ -237,7 +237,9 @@ async function openOne(
     if (!finished) throw fail(response.status, 'ended early');
   })();
 
-  // Known by now: the first piece of text has been read, and providers name the model in every chunk.
+  // The name is taken from the chunks read so far, up to the first piece of text. OpenAI-compatible
+  // streams are documented to carry `model` in every chunk; if a provider only names it later, the
+  // configured id is reported instead. This has not been checked against a live provider yet.
   return { provider, model: answeredBy ?? provider.model, deltas, usage: () => usage };
 }
 
