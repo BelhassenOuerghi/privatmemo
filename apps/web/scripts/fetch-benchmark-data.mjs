@@ -16,7 +16,9 @@ const files = manifest.files.map((file) => ({ file, destination: inside(target, 
 
 let fetched = 0;
 for (const { file, destination } of files) {
-  if (await fetchPinned(file.url, destination, file)) {
+  // The commit is named once, in the manifest's `revision`, and the address is built from it.
+  const url = `${manifest.source}/${manifest.revision}/${file.from}`;
+  if (await fetchPinned(url, destination, file)) {
     fetched += 1;
     console.log(`fetched ${file.path} (${(file.bytes / 1048576).toFixed(1)} MiB)`);
   }

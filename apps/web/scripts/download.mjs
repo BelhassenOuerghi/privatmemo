@@ -31,6 +31,32 @@ export async function isPresent(destination, { bytes, sha256: expected }) {
   }
 }
 
+const WAITS_MS = [1000, 4000];
+
+/**
+ * The bytes at `url`. A request that fails, or a server that is briefly overloaded, is tried
+ * again twice, so a blip upstream does not fail a build. A plain refusal (404, 403) is not.
+ */
+async function download(url, waits = WAITS_MS) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url);
+      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      const error = new Error(`${url} answered ${response.status}`);
+      if (response.status < 500 && response.status !== 429) throw Object.assign(error, { final: true });
+      throw error;
+    } catch (error) {
+      const wait = waits[attempt];
+      if (error.final || wait === undefined) {
+        throw error.final
+          ? error
+          : new Error(`${url} could not be fetched: ${error.cause?.message ?? error.message}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+  }
+}
+
 /**
  * Downloads `url` to `destination` unless a verified copy is already there. The download is
  * written under a temporary name and renamed over the old file, so neither an interrupted
@@ -40,11 +66,7 @@ export async function isPresent(destination, { bytes, sha256: expected }) {
 export async function fetchPinned(url, destination, pinned) {
   if (await isPresent(destination, pinned)) return false;
 
-  const response = await fetch(url).catch((error) => {
-    throw new Error(`${url} could not be fetched: ${error.cause?.message ?? error.message}`);
-  });
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  const content = Buffer.from(await response.arrayBuffer());
+  const content = await download(url);
 
   if (content.length !== pinned.bytes) {
     throw new Error(`${url}: expected ${pinned.bytes} bytes, received ${content.length}`);
