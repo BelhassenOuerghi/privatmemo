@@ -155,8 +155,8 @@ export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
             </button>
           )}
           <p className="composer-note">
-            Standard mode: everything that leaves this browser for a reply is listed in the Inspector under
-            "Sent to the model".
+            Standard mode: for every reply, the Inspector lists under "Sent to the model" what left this
+            browser.
           </p>
         </div>
 

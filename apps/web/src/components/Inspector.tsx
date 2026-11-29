@@ -102,7 +102,7 @@ export function Inspector({
           {inspection.sent && (
             <div>
               <div className="sent-row">
-                <span>Companion description</span>
+                <span>Companion description, with your first name</span>
                 <span className="mono muted">{inspection.sent.personaTokens} tokens</span>
               </div>
               <div className="sent-row">
@@ -125,15 +125,23 @@ export function Inspector({
             </div>
           )}
           {inspection.extractionRequest && (
-            <div className="sent-row">
-              <span>
-                {inspection.extractionRequest.knownCount === 0
-                  ? 'Your message again, to extract memories'
-                  : `Your message again, with ${inspection.extractionRequest.knownCount} related ${
-                      inspection.extractionRequest.knownCount === 1 ? 'memory' : 'memories'
-                    }, to extract memories`}
-              </span>
-              <span className="mono muted">{inspection.extractionRequest.tokens} tokens</span>
+            <div>
+              <div className="sent-row">
+                <span>Your message again, to extract memories</span>
+                <span className="mono muted">{inspection.extractionRequest.tokens} tokens</span>
+              </div>
+              {inspection.extractionRequest.known.length > 0 && (
+                <div className="sent-known">
+                  <span className="muted">
+                    Sent with it, so the model can tell what your message replaces:
+                  </span>
+                  <ul>
+                    {inspection.extractionRequest.known.map((memory) => (
+                      <li key={memory.memoryId}>{memory.text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
           {inspection.delivery === 'no-reply' && (

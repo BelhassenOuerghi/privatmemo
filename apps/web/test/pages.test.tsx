@@ -185,10 +185,24 @@ describe('what the Inspector says was sent', () => {
   it('lists the prompt and the extraction request when a model answered', () => {
     const html = render(
       '/app',
-      withInspection({ sent, delivery: 'answered', extractionRequest: { knownCount: 2, tokens: 21 } }),
+      withInspection({
+        sent,
+        delivery: 'answered',
+        extractionRequest: {
+          known: [
+            { memoryId: 'm1', text: 'Lives in Lisbon' },
+            { memoryId: 'm2', text: 'Works as a nurse' },
+          ],
+          tokens: 21,
+        },
+      }),
     );
-    expect(html).toContain('Companion description');
-    expect(html).toContain('Your message again, with 2 related memories, to extract memories');
+    expect(html).toContain('Companion description, with your first name');
+    expect(html).toContain('Your message again, to extract memories');
+    // Every memory that went with the extraction request is named, not just counted.
+    expect(html).toContain('Sent with it, so the model can tell what your message replaces');
+    expect(html).toContain('<li>Lives in Lisbon</li>');
+    expect(html).toContain('<li>Works as a nurse</li>');
     expect(html).not.toContain('Nothing was sent');
     expect(html).not.toContain('no model answered');
   });
@@ -221,7 +235,10 @@ describe('honest copy', () => {
   });
 
   it('says that a message can be sent a second time for extraction', () => {
-    expect(render('/app/about')).toContain('sent once more');
+    const html = render('/app/about');
+    expect(html).toMatch(/sent\s+once more/);
+    expect(html).toContain('your first name');
+    expect(html).toContain('up to eight stored memories');
   });
 });
 
