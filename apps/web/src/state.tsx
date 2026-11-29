@@ -53,6 +53,9 @@ export interface AppContextValue {
   lastForgotten: Memory | null;
   /** How memories are being found right now. */
   recall: RecallState;
+  /** The message being typed. Kept here, not in the chat page, so it survives the tab being paused. */
+  draft: string;
+  setDraft(text: string): void;
   /**
    * Whether this tab is the one in use. Only one tab changes stored data at a time; a tab that
    * is `elsewhere` is paused and shows a notice instead of the app.
@@ -124,6 +127,7 @@ export function AppProvider({
   const [health, setHealth] = useState<Health | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [lastForgotten, setLastForgotten] = useState<Memory | null>(null);
+  const [draft, setDraft] = useState('');
 
   // Actions read the latest data through a ref, so they never act on a stale snapshot.
   const dataRef = useRef(data);
@@ -135,7 +139,7 @@ export function AppProvider({
 
   const loadFromStorage = useCallback(() => {
     setStorageFailed(false);
-    store.load().then(
+    return store.load().then(
       (loaded) => {
         if (mounted.current) setData(loaded);
       },
@@ -147,7 +151,7 @@ export function AppProvider({
 
   useEffect(() => {
     mounted.current = true;
-    loadFromStorage();
+    void loadFromStorage();
     void api.health().then((result) => {
       if (mounted.current) setHealth(result);
     });
@@ -163,15 +167,29 @@ export function AppProvider({
    * one here. A tab that another tab took over from does not take it back by itself: it stays
    * paused until the person asks for it with `takeOver`.
    */
+  // True from the moment this tab becomes the one in use again until it has read storage. What
+  // it shows in between is its old copy, and nothing may be written from that.
+  const catchingUp = useRef(false);
+
+  /**
+   * True when this tab may change stored data. A tab that has not asked yet becomes the active
+   * one here. A tab that another tab took over from does not take it back by itself: it stays
+   * paused until the person asks for it with `takeOver`.
+   */
   const mayWrite = useCallback(async () => {
-    if (activity.status() === 'elsewhere') return false;
+    if (activity.status() === 'elsewhere' || catchingUp.current) return false;
     await activity.claim();
-    return activity.status() === 'active';
+    return activity.status() === 'active' && !catchingUp.current;
   }, [activity]);
 
   const takeOver = useCallback(async () => {
-    await activity.claim();
-    loadFromStorage();
+    catchingUp.current = true;
+    try {
+      await activity.claim();
+      await loadFromStorage();
+    } finally {
+      catchingUp.current = false;
+    }
   }, [activity, loadFromStorage]);
 
   // This tab became the active one again by itself, because the other tab was closed: what it
@@ -186,7 +204,10 @@ export function AppProvider({
           setLastForgotten(null);
         } else if (status === 'active' && wasElsewhere.current) {
           wasElsewhere.current = false;
-          loadFromStorage();
+          catchingUp.current = true;
+          void loadFromStorage().finally(() => {
+            catchingUp.current = false;
+          });
         }
       }),
     [activity, loadFromStorage],
@@ -256,7 +277,9 @@ export function AppProvider({
       const whileActive =
         <T,>(write: (value: T) => Promise<void>) =>
         (value: T) => {
-          if (activity.status() !== 'active') throw new TurnAbandoned();
+          // Once paused, always ended: the tab may be in use again by now, but what this turn would
+          // write was worked out from the copy it had before, and storage may have changed since.
+          if (stop.signal.aborted || activity.status() !== 'active') throw new TurnAbandoned();
           return write(value);
         };
       try {
@@ -283,6 +306,7 @@ export function AppProvider({
             signal: stop.signal,
           },
         );
+        if (stop.signal.aborted) throw new TurnAbandoned();
         // Applied to whatever the state is now, by id, never by replacing the whole list.
         setData((latest) =>
           latest
@@ -298,7 +322,7 @@ export function AppProvider({
         }
         // Read the profile again: the tour may have been skipped while the reply was being written.
         const latestProfile = dataRef.current?.profile;
-        if (latestProfile?.tourStep === 1 && activity.status() === 'active') {
+        if (latestProfile?.tourStep === 1 && activity.status() === 'active' && !stop.signal.aborted) {
           await saveProfile({ ...latestProfile, tourStep: 2 });
         }
         void api.health().then((status) => {
@@ -409,6 +433,8 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      draft,
+      setDraft,
       startRecall,
       tab,
       takeOver,
@@ -432,6 +458,7 @@ export function AppProvider({
       notice,
       lastForgotten,
       recall,
+      draft,
       startRecall,
       tab,
       takeOver,

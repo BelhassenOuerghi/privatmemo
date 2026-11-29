@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { browserActivity, sharedActivity } from '../src/lib/activity';
+import { browserActivity, CLAIM_TIMEOUT_MS, sharedActivity } from '../src/lib/activity';
 
 /**
  * Waits until the tabs have the given statuses. Take-overs travel between tabs as events, and
@@ -151,6 +151,21 @@ describe('browserActivity', () => {
     await Promise.all([first.claim(), second.claim()]);
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect([first.status(), second.status()].sort()).toEqual(['active', 'elsewhere']);
+  });
+
+  it('carries on without coordination when the lock manager never answers', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('navigator', { locks: { request: () => new Promise(() => {}) } });
+    const tab = open('activity-ten');
+    let done = false;
+    void tab.claim().then(() => {
+      done = true;
+    });
+    expect(tab.status()).toBe('claiming');
+    await vi.advanceTimersByTimeAsync(CLAIM_TIMEOUT_MS + 1);
+    expect(tab.status()).toBe('active');
+    expect(done).toBe(true);
+    vi.useRealTimers();
   });
 
   it('counts every tab as in use where the browser has neither', async () => {

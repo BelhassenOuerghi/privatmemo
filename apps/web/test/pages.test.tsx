@@ -310,3 +310,35 @@ describe('how memories were found is said in words', () => {
     expect(html).toContain('checked against a pinned checksum');
   });
 });
+
+describe('when another tab is in use', () => {
+  const paused = (path: string) => {
+    const value = {
+      data,
+      storageFailed: false,
+      tab: 'elsewhere',
+      takeOver: async () => {},
+      start: async () => {},
+    } as unknown as AppContextValue;
+    return renderToString(
+      <AppContext.Provider value={value}>
+        <App initialPath={path} />
+      </AppContext.Provider>,
+    );
+  };
+
+  it('shows the notice instead of any page that could change stored data', () => {
+    for (const path of ['/app', '/app/memory', '/start']) {
+      const html = paused(path);
+      expect(html, path).toContain('PrivatMemo is open in another tab.');
+      expect(html, path).toContain('Use it here');
+      expect(html, path).not.toContain('Erase everything on this device');
+    }
+  });
+
+  it('still shows the landing page, which changes nothing', () => {
+    const html = paused('/');
+    expect(html).toContain('A companion that actually remembers you.');
+    expect(html).not.toContain('PrivatMemo is open in another tab.');
+  });
+});

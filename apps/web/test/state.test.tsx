@@ -378,6 +378,24 @@ describe('two tabs of the same browser', () => {
     expect(extractions).toBe(0);
   });
 
+  it('does not let a paused turn carry on when its tab is in use again', async () => {
+    const model = heldReply();
+    const { store, first, second } = await twoTabs({ chat: model.chat });
+
+    const replying = first.app.send('I moved from Lisbon to Berlin last month.');
+    await tick();
+    await second.app.eraseEverything();
+    // The other tab is closed before the first tab's reply has arrived, so the first is in use again.
+    second.activity.close();
+    expect(first.activity.status()).toBe('active');
+
+    // The reply now arrives in a tab that is allowed to write. It still belongs to a turn that was
+    // ended, worked out from data that has since been erased.
+    model.finish();
+    await replying;
+    expect(await store.load()).toEqual(EMPTY);
+  });
+
   it('keeps what the other tab did while a reply was being written here', async () => {
     const model = heldReply();
     const { store, first, second } = await twoTabs({ chat: model.chat });

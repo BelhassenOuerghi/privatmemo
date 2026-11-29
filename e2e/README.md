@@ -21,4 +21,4 @@ The first run also needs the browser: `pnpm --filter @privatmemo/e2e exec playwr
 
 ## What they do not cover
 
-No model provider is configured, so every reply is the scripted one. Replies written by a model, streaming, and the quota under load are not exercised here. Only Chromium is tested.
+No model provider is configured, so replies are the scripted ones, except in the tests in `tabs.spec.ts` that put a stand-in model in front of the page. Replies written by a real model, streaming over a real connection, and the quota under load are not exercised here. Only Chromium is tested.

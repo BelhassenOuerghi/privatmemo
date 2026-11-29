@@ -48,10 +48,20 @@ export function Shell({
   // The shell is only shown inside the app, so this is where the sentence model starts loading
   // and where this tab asks to be the one in use.
   useEffect(() => startRecall(), [startRecall]);
+  // A tab that is loaded in the background does not take over from the one being used. It asks
+  // when it is first looked at.
   useEffect(() => {
-    if (tab === 'idle') void takeOver();
+    if (tab !== 'idle') return;
+    if (document.visibilityState !== 'hidden') {
+      void takeOver();
+      return;
+    }
+    const whenSeen = () => {
+      if (document.visibilityState !== 'hidden') void takeOver();
+    };
+    document.addEventListener('visibilitychange', whenSeen);
+    return () => document.removeEventListener('visibilitychange', whenSeen);
   }, [tab, takeOver]);
-  if (tab === 'elsewhere') return <Paused onUseHere={() => void takeOver()} />;
   const profile = data?.profile;
   if (!data || !profile) return null;
 
@@ -189,27 +199,5 @@ export function Shell({
         {children}
       </main>
     </div>
-  );
-}
-
-/** Shown instead of the app when another tab has taken over. */
-function Paused({ onUseHere }: { onUseHere: () => void }) {
-  return (
-    <main className="onboarding">
-      <div className="onboarding-inner" style={{ maxWidth: 640 }}>
-        <span className="step-chip">Paused</span>
-        <h1>PrivatMemo is open in another tab.</h1>
-        <p className="muted" style={{ marginTop: 12, fontSize: 17 }}>
-          Everything is stored in this browser, and two tabs writing at once would undo each other's work, so
-          only one tab is in use at a time. What you do in the other tab is saved. This tab carries on by
-          itself when the other one is closed.
-        </p>
-        <div className="toolbar" style={{ marginTop: 24 }}>
-          <button type="button" className="btn" onClick={onUseHere}>
-            Use it here
-          </button>
-        </div>
-      </div>
-    </main>
   );
 }

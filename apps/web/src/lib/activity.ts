@@ -24,6 +24,9 @@ export interface TabActivity {
   subscribe(listener: () => void): () => void;
 }
 
+/** How long a tab waits to be given the lock before it carries on without it. */
+export const CLAIM_TIMEOUT_MS = 2000;
+
 interface LockManagerLike {
   request(
     name: string,
@@ -70,7 +73,8 @@ function statusHolder() {
  * it from the tab that has it, which is told at once. A tab that lost it queues for it
  * again, so it becomes active by itself when the other tab is closed.
  *
- * Without Web Locks, tabs tell each other over a BroadcastChannel who has taken over.
+ * Without Web Locks, tabs tell each other over a BroadcastChannel who has taken over. A
+ * paused tab then does not carry on by itself when the other is closed; it has to be asked.
  * Without that either, every tab simply counts as active, as before this existed.
  */
 export function browserActivity(name = 'privatmemo'): TabActivity & { dispose(): void } {
@@ -141,6 +145,11 @@ export function browserActivity(name = 'privatmemo'): TabActivity & { dispose():
       queued = null;
       holder.set('claiming');
       request({ steal: true });
+      // A lock manager that never answers must not leave the app waiting: after a moment the tab
+      // carries on without coordination, as it would in a browser that has none.
+      setTimeout(() => {
+        if (holder.get() === 'claiming') holder.set('active');
+      }, CLAIM_TIMEOUT_MS);
       return holder.whenActive();
     },
     /** Gives the lock back. A closed tab does this by being closed; tests call it. */

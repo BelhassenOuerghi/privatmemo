@@ -92,6 +92,40 @@ test.describe('one tab in use at a time', () => {
     await other.close();
   });
 
+  test('what was being typed is still there when the paused tab is used again', async ({ page, context }) => {
+    await start(page);
+    await page.getByLabel('Message').fill('I was in the middle of writing this');
+    const other = await context.newPage();
+    await other.goto('/app');
+    await expect(paused(page)).toBeVisible();
+
+    await page.getByRole('button', { name: 'Use it here' }).click();
+    await expect(page.getByLabel('Message')).toHaveValue('I was in the middle of writing this');
+    await other.close();
+  });
+
+  test('a paused tab says so on the sign-up form too, instead of a form that does nothing', async ({
+    page,
+    context,
+  }) => {
+    // The first tab was in use, erased everything, and is left on the start page.
+    await start(page);
+    page.on('dialog', (dialog) => void dialog.accept());
+    await page.getByRole('button', { name: 'Erase everything on this device' }).click();
+    await expect(page).toHaveURL(/\/$/);
+
+    // Someone signs up in a second tab, which takes over.
+    const other = await context.newPage();
+    await start(other, 'Sam');
+
+    await page.getByRole('button', { name: 'Start free' }).first().click();
+    await expect(paused(page)).toBeVisible();
+    await page.getByRole('button', { name: 'Use it here' }).click();
+    await expect(page.getByLabel('Message')).toBeVisible();
+    await expect(paused(other)).toBeVisible();
+    await other.close();
+  });
+
   test('a tab that only shows the start page does not take over', async ({ page, context }) => {
     await start(page);
     const other = await context.newPage();
