@@ -16,6 +16,7 @@ The first run also needs the browser: `pnpm --filter @privatmemo/e2e exec playwr
 | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tests/walkthrough.spec.ts` | Starting without an account, the Back button, a fact that is saved and then replaced, a reload, forget and undo, export in one browser and import in another, erase, phone width                                                                         |
 | `tests/recall.spec.ts`      | Recall by meaning with the model loaded from the app's own origin; word matching before the model is ready, for a message in a script it cannot read, and when the model file is missing; and that none of these overwrites the vectors the model stored |
+| `tests/tabs.spec.ts`        | Two tabs on the same storage: an erase in one while a reply is being written in the other leaves nothing behind, and each tab shows what the other changed without a reload                                                                              |
 | `tests/app.ts`              | The shared steps, and a watch that runs in every test: a request to any other origin, a page error or a Content-Security-Policy violation fails the test. One test tries exactly that and is expected to fail, so the watch is itself tested             |
 
 ## What they do not cover
