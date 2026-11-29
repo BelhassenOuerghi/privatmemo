@@ -44,7 +44,7 @@ export interface Conversation {
 export interface Loaded {
   conversations: Conversation[];
   /** Questions left out, by reason, so the report can say how many and why. */
-  excluded: { noEvidence: number; unknownEvidence: number };
+  excluded: { noEvidence: number; unknownEvidence: number; malformedEvidence: number };
 }
 
 const MONTHS = [
@@ -70,14 +70,37 @@ export function parseSessionTime(value: unknown): number | null {
   const [, hour, minute, half, day, monthName, year] = match;
   const month = MONTHS.indexOf((monthName as string).toLowerCase());
   if (month === -1) return null;
+  if (Number(hour) < 1 || Number(hour) > 12 || Number(minute) > 59) return null;
   const hours = (Number(hour) % 12) + ((half as string).toLowerCase() === 'pm' ? 12 : 0);
-  return Date.UTC(Number(year), month, Number(day), hours, Number(minute));
+  const time = Date.UTC(Number(year), month, Number(day), hours, Number(minute));
+  // A day the month does not have (31 April, 32 May) would silently become a day of the next month.
+  return new Date(time).getUTCDate() === Number(day) ? time : null;
 }
 
-/** Evidence is written in several ways in the file: a list, a string that looks like one, "D1:3; D2:5". */
-export function evidenceIds(value: unknown): string[] {
+export interface Evidence {
+  /** Turn ids in the form the conversation uses, such as "D3:12". */
+  ids: string[];
+  /** True when an entry could not be read as a turn id at all. */
+  malformed: boolean;
+}
+
+/**
+ * Reads the evidence of a question. The file writes it in several ways: a list of ids, a
+ * string that looks like a list, several ids in one string, and now and then an id with a
+ * stray colon ("D:11:26") or a leading zero ("D30:05"). The last two are put right. Anything
+ * else that is not an id marks the evidence as malformed, so the question can be left out
+ * instead of being scored against part of its evidence.
+ */
+export function readEvidence(value: unknown): Evidence {
   const text = Array.isArray(value) ? value.join(' ') : typeof value === 'string' ? value : '';
-  return [...new Set(text.match(/D\d+:\d+/g) ?? [])];
+  const ids = new Set<string>();
+  let malformed = false;
+  for (const entry of text.split(/[\s,;'"[\]]+/).filter(Boolean)) {
+    const match = /^D:?(\d+):(\d+)$/.exec(entry);
+    if (match) ids.add(`D${Number(match[1])}:${Number(match[2])}`);
+    else malformed = true;
+  }
+  return { ids: [...ids], malformed };
 }
 
 interface RawTurn {
@@ -89,7 +112,7 @@ interface RawTurn {
 
 export function parseLocomo(raw: unknown): Loaded {
   if (!Array.isArray(raw)) throw new Error('LoCoMo: expected a list of conversations');
-  const excluded = { noEvidence: 0, unknownEvidence: 0 };
+  const excluded = { noEvidence: 0, unknownEvidence: 0, malformedEvidence: 0 };
 
   const conversations = raw.map((entry, position): Conversation => {
     const sample = entry as { sample_id?: unknown; conversation?: Record<string, unknown>; qa?: unknown[] };
@@ -124,9 +147,13 @@ export function parseLocomo(raw: unknown): Loaded {
     const questions: Question[] = [];
     (sample.qa ?? []).forEach((item, index) => {
       const qa = item as { question?: unknown; evidence?: unknown; category?: unknown };
-      const evidence = evidenceIds(qa.evidence);
+      const { ids: evidence, malformed } = readEvidence(qa.evidence);
       const category = Number(qa.category);
       if (typeof qa.question !== 'string' || !(category in CATEGORIES)) return;
+      if (malformed) {
+        excluded.malformedEvidence += 1;
+        return;
+      }
       if (evidence.length === 0) {
         excluded.noEvidence += 1;
         return;

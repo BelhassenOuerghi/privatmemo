@@ -31,7 +31,8 @@ describe.skipIf(!present)('the dataset as this benchmark reads it', () => {
     expect(conversations).toHaveLength(10);
     expect(turns).toHaveLength(5882);
     expect(questions).toHaveLength(1979);
-    expect(excluded).toEqual({ noEvidence: 4, unknownEvidence: 3 });
+    // Two ids written with a slip (a stray colon, a leading zero) are put right; one entry cannot be read.
+    expect(excluded).toEqual({ noEvidence: 4, unknownEvidence: 2, malformedEvidence: 1 });
   });
 
   it('gives every turn a date and an id that is unique in its conversation', async () => {
