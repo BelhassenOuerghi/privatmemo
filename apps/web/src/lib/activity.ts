@@ -130,7 +130,8 @@ export function browserActivity(name = 'privatmemo'): TabActivity & { dispose():
     claim() {
       if (holder.get() === 'active') return Promise.resolve();
       if (!locks) {
-        // Later than any claim this tab has made, and in practice than any it could have heard of.
+        // The time of the take-over, with a random fraction so that two tabs taking over in the same
+        // millisecond still differ: one of them pauses, never both and never neither.
         claimedAt = Math.max(Date.now(), claimedAt + 1) + Math.random();
         channel?.postMessage({ claimedAt });
         holder.set('active');
