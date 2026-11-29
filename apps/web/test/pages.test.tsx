@@ -3,8 +3,8 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
 import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
+import { sharedActivity } from '../src/lib/activity';
 import type { ApiClient } from '../src/lib/api';
-import { sharedCoordination } from '../src/lib/coordination';
 import { Landing } from '../src/pages/Landing';
 import { AppContext, type AppContextValue, AppProvider, type Services } from '../src/state';
 import { type AppData, InMemoryStore, type StoredMessage } from '../src/storage/store';
@@ -18,7 +18,7 @@ const services: Services = {
   store: new InMemoryStore(),
   api,
   embedders: createEmbedderSwitch(new HashingEmbedder(), null),
-  coordination: sharedCoordination().tab(),
+  activity: sharedActivity().tab(),
 };
 
 const NOW = Date.now();

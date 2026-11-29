@@ -31,20 +31,17 @@ import type { AppStore, Inspection, SavedMemory, StoredMessage, Trace } from '..
 import type { ApiClient, ChatOutcome } from './api';
 
 export interface ChatDeps {
-  store: AppStore;
+  /** A turn only ever saves messages and memories. Whoever calls it can guard exactly those two. */
+  store: Pick<AppStore, 'saveMessage' | 'saveMemories'>;
   api: ApiClient;
   embedder: Embedder;
   /** Used for the rest of a turn if `embedder` fails. Without it, such a turn fails. */
   fallbackEmbedder?: Embedder;
-  /** The time in milliseconds. Used for how long a reply took and for how recent a memory is. */
-  now: () => number;
   /**
-   * The `createdAt` of the next stored message. Messages are ordered by it, so it must never
-   * return the same value twice, and it must be later than every message already stored. That
-   * can mean running ahead of the clock, which is why it is separate from `now`. Without it,
-   * messages are stamped with `now`, which must then never return the same value twice.
+   * The time in milliseconds. It must never return the same value twice: the message, its reply and
+   * anything stored in between are ordered by it. See `monotonicClock`.
    */
-  stamp?: () => number;
+  now: () => number;
   newId: () => string;
 }
 
@@ -58,6 +55,8 @@ export interface SendInput {
   memories: readonly Memory[];
   /** Called with the reply text so far while the model is writing. */
   onDelta?: (textSoFar: string) => void;
+  /** Aborts the turn's open requests, for example when another tab has taken over. */
+  signal?: AbortSignal;
 }
 
 export interface SendResult {
@@ -120,8 +119,6 @@ export function relatedKnown(
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
   const { store, api } = deps;
   const startedAt = deps.now();
-  // Without a separate stamp, a message is stamped with the clock reading already taken for it.
-  const stampOr = (reading: number) => (deps.stamp ? deps.stamp() : reading);
   const text = input.text.trim();
   const companionId = input.companion.id;
 
@@ -130,7 +127,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     companionId,
     role: 'user',
     text,
-    createdAt: stampOr(startedAt),
+    createdAt: startedAt,
   };
   await store.saveMessage(userMessage);
 
@@ -159,7 +156,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     history: input.history.map((message) => ({ role: message.role, content: message.text })),
     userMessage: text,
   });
-  const outcome = await api.chat(prompt.messages, input.onDelta);
+  const outcome = await api.chat(prompt.messages, input.onDelta, input.signal);
   // Taken as soon as the stream ends, so "reply time" does not include memory extraction.
   const repliedAt = deps.now();
   const posted = outcome.kind === 'reply' || outcome.posted;
@@ -229,7 +226,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       companionId,
       role: 'assistant',
       text: outcome.text,
-      createdAt: stampOr(repliedAt),
+      createdAt: repliedAt,
       inspection,
     };
     await store.saveMessage(reply);
@@ -239,7 +236,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   let candidates: MemoryCandidate[] = [];
   let extraction: Inspection['extraction'] = 'skipped';
   if (worthRemembering) {
-    const viaModel = known ? await api.extract(text, known) : null;
+    const viaModel = known ? await api.extract(text, known, input.signal) : null;
     if (viaModel) {
       candidates = viaModel;
       extraction = 'model';
@@ -329,7 +326,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
           saved: learned.added.map((memory) => memory.text),
           used: ranked.map((item) => item.memory.text),
         }),
-        createdAt: deps.stamp ? deps.stamp() : deps.now(),
+        createdAt: deps.now(),
         inspection,
       };
 

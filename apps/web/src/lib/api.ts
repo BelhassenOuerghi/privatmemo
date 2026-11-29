@@ -41,9 +41,18 @@ export interface Health {
 }
 
 export interface ApiClient {
-  chat(messages: readonly ChatMessage[], onDelta?: (textSoFar: string) => void): Promise<ChatOutcome>;
+  /** `signal` gives the request up from outside. A request given up before it was sent counts as not sent. */
+  chat(
+    messages: readonly ChatMessage[],
+    onDelta?: (textSoFar: string) => void,
+    signal?: AbortSignal,
+  ): Promise<ChatOutcome>;
   /** Returns null when no model could do the extraction, so the caller can fall back to rules. */
-  extract(message: string, known: readonly KnownMemory[]): Promise<MemoryCandidate[] | null>;
+  extract(
+    message: string,
+    known: readonly KnownMemory[],
+    signal?: AbortSignal,
+  ): Promise<MemoryCandidate[] | null>;
   health(): Promise<Health | null>;
 }
 
@@ -94,8 +103,10 @@ export function createApiClient(
   } = options;
 
   return {
-    async chat(messages, onDelta) {
+    async chat(messages, onDelta, signal) {
+      if (signal?.aborted) return { kind: 'unavailable', reason: 'offline', posted: false };
       const controller = new AbortController();
+      signal?.addEventListener('abort', () => controller.abort(), { once: true });
       const request = fetchImpl(`${base}/api/chat`, {
         method: 'POST',
         headers: JSON_HEADERS,
@@ -170,8 +181,10 @@ export function createApiClient(
       return outcome;
     },
 
-    async extract(message, known) {
+    async extract(message, known, signal) {
+      if (signal?.aborted) return null;
       const controller = new AbortController();
+      signal?.addEventListener('abort', () => controller.abort(), { once: true });
       const answer = (async (): Promise<MemoryCandidate[] | null> => {
         const response = await fetchImpl(`${base}/api/extract`, {
           method: 'POST',
