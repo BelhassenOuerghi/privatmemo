@@ -43,7 +43,7 @@ export function Shell({
   nav: NavEntry[];
   children: ReactNode;
 }) {
-  const { data, health, selectCompanion, setTourStep, eraseEverything } = useApp();
+  const { data, busy, health, selectCompanion, setTourStep, eraseEverything } = useApp();
   const profile = data?.profile;
   if (!data || !profile) return null;
 
@@ -105,6 +105,7 @@ export function Shell({
               type="button"
               className="nav-item"
               aria-pressed={companion.id === profile.activeCompanionId}
+              disabled={busy}
               onClick={() => {
                 void selectCompanion(companion.id);
                 navigate('/app');
@@ -136,7 +137,7 @@ export function Shell({
           <div style={{ marginTop: 8 }}>Your memories stay in this browser.</div>
         </div>
 
-        <button type="button" className="nav-item" onClick={erase}>
+        <button type="button" className="nav-item" disabled={busy} onClick={erase}>
           Erase everything on this device
         </button>
       </nav>

@@ -32,7 +32,7 @@ function download(filename: string, text: string) {
 }
 
 export function MemoryPage() {
-  const { data, lastForgotten, forget, undoForget, exportData, importData, eraseEverything } = useApp();
+  const { data, busy, lastForgotten, forget, undoForget, exportData, importData, eraseEverything } = useApp();
   const [filter, setFilter] = useState<Filter>('all');
   const [message, setMessage] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -75,12 +75,11 @@ export function MemoryPage() {
       setMessage(parsed.error);
       return;
     }
-    const replace =
-      memories.length === 0 ||
-      window.confirm(
-        'Importing replaces everything stored in this browser with the contents of the file. Continue?',
-      );
-    if (!replace) return;
+    // Importing replaces the profile and its conversations too, so it always asks, memories or not.
+    const confirmed = window.confirm(
+      'Importing replaces everything stored in this browser with the contents of the file. Continue?',
+    );
+    if (!confirmed) return;
     await importData(parsed.data);
     setMessage(
       `Imported ${parsed.data.memories.length} memories and ${parsed.data.messages.length} messages.`,
@@ -98,12 +97,18 @@ export function MemoryPage() {
           <button type="button" className="btn" onClick={onExport}>
             Download my memory
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => fileInput.current?.click()}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={busy}
+            onClick={() => fileInput.current?.click()}
+          >
             Import a file
           </button>
           <input
             ref={fileInput}
             type="file"
+            tabIndex={-1}
             accept="application/json,.json"
             className="sr-only"
             aria-label="Import a PrivatMemo export file"
@@ -192,6 +197,7 @@ export function MemoryPage() {
               <button
                 type="button"
                 className="btn btn-secondary"
+                disabled={busy}
                 onClick={() => void forget(memory.id)}
                 aria-label={`Forget: ${memory.text}`}
               >
@@ -211,6 +217,7 @@ export function MemoryPage() {
           type="button"
           className="btn btn-secondary"
           style={{ marginTop: 14 }}
+          disabled={busy}
           onClick={() => {
             if (window.confirm('Delete everything stored in this browser? This cannot be undone.')) {
               void eraseEverything();
