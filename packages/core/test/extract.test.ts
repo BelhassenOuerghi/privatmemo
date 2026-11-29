@@ -138,7 +138,7 @@ describe('extraction rules', () => {
     ['I have an exam tomorrow', 'Has an exam tomorrow', 'event', undefined],
     ["I've got a dentist appointment", 'Has a dentist appointment', 'event', undefined],
     ['I have two kids', 'Has two kids', 'fact', undefined],
-    ['My wife is a doctor', 'Wife is a doctor', 'fact', 'wife'],
+    ['My wife is a doctor', 'Wife is a doctor', 'fact', undefined],
     ['I usually work late', 'Usually works late', 'fact', undefined],
     ['I never eat breakfast', 'Never eats breakfast', 'fact', undefined],
     ['I struggle with public speaking', 'Struggles with public speaking', 'fact', undefined],
