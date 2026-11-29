@@ -76,11 +76,11 @@ export function About() {
         <h2 style={{ fontSize: 17, fontWeight: 600 }}>How memories are found</h2>
         <p style={{ marginTop: 10 }}>{describeRecall(recall)}</p>
         <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
-          The sentence model is all-MiniLM-L6-v2, about 36 MiB with its runtime. It is downloaded once from
-          this site itself, checked against a pinned checksum, and then runs on your device. Finding memories
-          by meaning connects "What should a doctor like me read?" with "Works as a physician", which matching
-          words cannot. The model reads English: a message in another script is matched by words instead, and
-          so is every message when the model is not available.
+          The sentence model is all-MiniLM-L6-v2, about 36 MiB with its runtime. It comes from this site
+          itself, its files are checked against a pinned checksum, and it then runs on your device. Finding
+          memories by meaning connects "What should a doctor like me read?" with "Works as a physician", which
+          matching words cannot. The model reads English: a message that is mostly in another script is
+          matched by words instead, and so is every message when the model is not available.
         </p>
       </div>
 

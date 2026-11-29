@@ -38,13 +38,13 @@ The Worker logs errors with the request path and the error message, and provider
 
 ## The sentence model
 
-To find memories by meaning, the app runs a small sentence-embedding model in your browser. The model and its runtime, about 36 MiB together, are downloaded once from this site itself, not from a model hub, and each file is checked against a pinned checksum before it is used. Your text is not sent anywhere to be embedded.
+To find memories by meaning, the app runs a small sentence-embedding model in your browser. The model and its runtime, about 36 MiB together, come from this site itself, not from a model hub. The model's files are checked against a pinned checksum before they are used; the runtime is part of the app's own build. After the first visit they are served from your browser's cache where the browser keeps one. Your text is not sent anywhere to be embedded.
 
-The download starts when you begin using the app, and is skipped when your browser asks sites to save data. Without the model, and for a message in a script the model cannot read, the app finds memories by matching words. Its "How it works" page says which of the two is in use, and the Inspector says it for every reply.
+The download starts when you open the app itself, not on the start page, and is skipped when your browser asks sites to save data. Without the model, and for a message that is mostly in a script the model cannot read, the app finds memories by matching words. For a message in another language this finds little either way: what is stored is in English. Its "How it works" page says which of the two is in use, and the Inspector says it for every reply.
 
 ## What the page can connect to
 
-The site sends a Content-Security-Policy with `connect-src 'self'`. Your browser enforces it: the page cannot send data to any origin other than its own. Fonts are bundled with the app, so no font service is contacted. The policy also allows the page to run WebAssembly, which the sentence model needs; it does not allow scripts from anywhere else.
+The site sends a Content-Security-Policy with `connect-src 'self'`. Your browser enforces it: the page cannot send data to any origin other than its own. Fonts are bundled with the app, so no font service is contacted. The policy also permits compiling WebAssembly, which the sentence model needs; it does not allow scripts from anywhere else.
 
 ## Your controls
 
