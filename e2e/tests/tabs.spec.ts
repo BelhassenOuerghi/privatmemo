@@ -1,5 +1,8 @@
 import type { Page } from '@playwright/test';
-import { expect, goTo, send, skipTour, start, storedMemories, test } from './app';
+import { expect, inspector, send, skipTour, start, storedMemories, test } from './app';
+
+const PAUSED = 'PrivatMemo is open in another tab.';
+const paused = (page: Page) => page.getByRole('heading', { name: PAUSED });
 
 /** How many messages the browser has stored. */
 const storedMessages = (page: Page) =>
@@ -18,21 +21,41 @@ const storedMessages = (page: Page) =>
       }),
   );
 
-test.describe('two tabs of the same browser', () => {
-  /** Holds a page's next reply open until the returned function is called. */
-  async function holdReply(page: Page) {
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    await page.route('**/api/chat', async (route) => {
-      await held;
-      await route.continue();
-    });
-    return () => release();
-  }
+/** What the server sends when a model answers: who is answering, the text, and the end. */
+const MODEL_ANSWER = [
+  { type: 'meta', provider: 'groq', providerLabel: 'Groq', model: 'test-model' },
+  { type: 'delta', text: 'Noted.' },
+  { type: 'done' },
+]
+  .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+  .join('');
 
-  test('erasing in one tab takes effect at once, and a reply being written in the other does not come back', async ({
+/**
+ * Stands in for a model on one page: chat requests are answered with `MODEL_ANSWER` once
+ * `release` is called, and memory-extraction requests are recorded and answered with nothing.
+ */
+async function stubModel(page: Page) {
+  let release: () => void = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const extractions: string[] = [];
+  await page.route('**/api/chat', async (route) => {
+    await held;
+    // The page may have given the request up in the meantime.
+    await route
+      .fulfill({ status: 200, contentType: 'text/event-stream', body: MODEL_ANSWER })
+      .catch(() => {});
+  });
+  await page.route('**/api/extract', async (route) => {
+    extractions.push(route.request().postData() ?? '');
+    await route.fulfill({ json: { memories: [] } });
+  });
+  return { release: () => release(), extractions };
+}
+
+test.describe('one tab in use at a time', () => {
+  test('a second tab takes over and the first pauses; closing the second lets the first carry on', async ({
     page,
     context,
   }) => {
@@ -44,117 +67,107 @@ test.describe('two tabs of the same browser', () => {
     const other = await context.newPage();
     await other.goto('/app');
     await expect(other.getByText('I live in Lisbon.')).toBeVisible();
+    await expect(paused(page)).toBeVisible();
 
-    const release = await holdReply(page);
-    await page.getByLabel('Message').fill('I moved to Berlin last month.');
+    // What is done in the tab in use is saved, and the paused tab shows it once it carries on.
+    await send(other, 'I am vegetarian.');
+    await other.close();
+    await expect(paused(page)).toHaveCount(0);
+    await expect(page.getByText('I am vegetarian.')).toBeVisible();
+  });
+
+  test('the paused tab takes over again when asked, and shows what was done meanwhile', async ({
+    page,
+    context,
+  }) => {
+    await start(page);
+    const other = await context.newPage();
+    await other.goto('/app');
+    await expect(paused(page)).toBeVisible();
+    await send(other, 'I live in Lisbon.');
+
+    await page.getByRole('button', { name: 'Use it here' }).click();
+    await expect(page.getByText('I live in Lisbon.')).toBeVisible();
+    await expect(paused(other)).toBeVisible();
+    await other.close();
+  });
+
+  test('a tab that only shows the start page does not take over', async ({ page, context }) => {
+    await start(page);
+    const other = await context.newPage();
+    await other.goto('/');
+    await expect(
+      other.getByRole('heading', { name: 'A companion that actually remembers you.' }),
+    ).toBeVisible();
+    await other.waitForLoadState('networkidle');
+
+    await expect(paused(page)).toHaveCount(0);
+    await send(page, 'I live in Lisbon.');
+    await other.close();
+  });
+
+  test('a reply from a model is followed by a request to extract memories from the message', async ({
+    page,
+  }) => {
+    // Not about tabs: it shows that the stand-in model below works, so that the next test's
+    // "no such request was made" means something.
+    await start(page);
+    const model = await stubModel(page);
+    model.release();
+    await send(page, 'I moved from Lisbon to Berlin last month.');
+    expect(model.extractions).toHaveLength(1);
+    expect(model.extractions[0]).toContain('I moved from Lisbon to Berlin last month.');
+    await expect(inspector(page)).toContainText('test-model');
+  });
+
+  test('erasing in the tab in use is final: a reply being written in the other tab is dropped, and that tab sends nothing more', async ({
+    page,
+    context,
+  }) => {
+    await start(page);
+    await send(page, 'I live in Lisbon.');
+    await skipTour(page);
+
+    // The first tab asks a model, which takes its time.
+    const model = await stubModel(page);
+    await page.getByLabel('Message').fill('I moved from Lisbon to Berlin last month.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
-    await expect(page.getByText('I moved to Berlin last month.')).toBeVisible();
+    await expect(page.getByText('I moved from Lisbon to Berlin last month.')).toBeVisible();
 
-    // The erase does not wait for that reply.
+    // The app is opened in a second tab. The first pauses at once, in the middle of its reply.
+    const other = await context.newPage();
+    await other.goto('/app');
+    await expect(paused(page)).toBeVisible();
+
     other.on('dialog', (dialog) => void dialog.accept());
     await other.getByRole('button', { name: 'Erase everything on this device' }).click();
     await expect(other).toHaveURL(/\/$/);
     expect(await storedMessages(other)).toBe(0);
 
-    // The reply arrives afterwards. It belongs to data that no longer exists, so it is not stored.
-    release();
+    // The model's answer arrives now. Nothing of it is stored, and the erased message and memory
+    // are not sent anywhere for extraction.
+    model.release();
+    await page.waitForTimeout(500);
+    expect(model.extractions).toEqual([]);
+    expect(await storedMessages(other)).toBe(0);
+    expect(await storedMemories(other)).toEqual([]);
+
+    // Asked to carry on, the first tab finds nothing stored and leaves the app.
+    await page.getByRole('button', { name: 'Use it here' }).click();
     await expect(page).toHaveURL(/\/start$/);
-    expect(await storedMessages(page)).toBe(0);
-    expect(await storedMemories(page)).toEqual([]);
-    await other.close();
-  });
-
-  test('an erase is carried out even if its tab is closed straight afterwards', async ({ page, context }) => {
-    await start(page);
-    await send(page, 'I live in Lisbon.');
-    await skipTour(page);
-    const other = await context.newPage();
-    await other.goto('/app');
-    await expect(other.getByText('I live in Lisbon.')).toBeVisible();
-
-    const release = await holdReply(page);
-    await page.getByLabel('Message').fill('I moved to Berlin last month.');
-    await page.getByRole('button', { name: 'Send', exact: true }).click();
-
-    other.on('dialog', (dialog) => void dialog.accept());
-    await other.getByRole('button', { name: 'Erase everything on this device' }).click();
-    await expect(other).toHaveURL(/\/$/);
-    await other.close();
-
-    release();
-    await expect(page).toHaveURL(/\/start$/);
-    expect(await storedMessages(page)).toBe(0);
-  });
-
-  test('Undo disappears, and restores nothing, once another tab has erased everything', async ({
-    page,
-    context,
-  }) => {
-    await start(page);
-    await send(page, 'I am vegetarian.');
-    await skipTour(page);
-    await goTo(page, 'Memory');
-    await page
-      .getByRole('button', { name: /^Forget:/ })
-      .first()
-      .click();
-    await expect(page.getByRole('button', { name: /^Undo: restore/ })).toBeVisible();
-
-    const other = await context.newPage();
-    await other.goto('/app');
-    other.on('dialog', (dialog) => void dialog.accept());
-    await other.getByRole('button', { name: 'Erase everything on this device' }).click();
-    await expect(other).toHaveURL(/\/$/);
-
-    await expect(page).toHaveURL(/\/start$/);
-    expect(await storedMemories(page)).toEqual([]);
     await other.close();
   });
 
   test('skipping the tour while the first reply is being written keeps it skipped', async ({ page }) => {
     await start(page);
-    const release = await holdReply(page);
+    const model = await stubModel(page);
     await page.getByLabel('Message').fill('I live in Lisbon.');
     await page.getByRole('button', { name: 'Send', exact: true }).click();
     await page.getByRole('button', { name: 'Skip tour' }).click();
     await expect(page.locator('.tour')).toHaveCount(0);
 
-    release();
+    model.release();
     await expect(page.locator('.bubble-meta')).toHaveCount(1);
     await expect(page.locator('.tour')).toHaveCount(0);
-  });
-
-  test('a memory forgotten in one tab disappears from the other without a reload', async ({
-    page,
-    context,
-  }) => {
-    await start(page);
-    await send(page, 'I am vegetarian.');
-    await skipTour(page);
-    await goTo(page, 'Memory');
-    const here = page.locator('.memory-text').filter({ hasText: /vegetarian/i });
-    await expect(here).toBeVisible();
-
-    const other = await context.newPage();
-    await other.goto('/app/memory');
-    await other
-      .getByRole('button', { name: /^Forget:/ })
-      .first()
-      .click();
-    await expect(other.locator('.memory-text')).toHaveCount(0);
-
-    await expect(here).toHaveCount(0);
-    await other.close();
-  });
-
-  test('a message sent in one tab shows up in the other', async ({ page, context }) => {
-    await start(page);
-    const other = await context.newPage();
-    await other.goto('/app');
-    await expect(other.getByLabel('Message')).toBeVisible();
-
-    await send(page, 'I live in Lisbon.');
-    await expect(other.getByText('I live in Lisbon.')).toBeVisible();
-    await other.close();
   });
 });
