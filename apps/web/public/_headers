@@ -1,9 +1,16 @@
 # Security headers for every page and asset.
 # connect-src 'self' means the page can only talk to its own origin: the browser itself
 # blocks any attempt to send data to a third party.
+# 'wasm-unsafe-eval' lets the page run WebAssembly, which the on-device sentence model needs.
+# It does not allow eval() of JavaScript.
 /*
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff
   X-Frame-Options: DENY
   Permissions-Policy: camera=(), microphone=(), geolocation=()
+
+# Files under /assets/ have a hash of their content in their name, so they can be cached for good.
+# This matters for the 14 MiB WebAssembly runtime of the sentence model.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

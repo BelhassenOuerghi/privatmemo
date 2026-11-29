@@ -1,11 +1,4 @@
-import {
-  createExport,
-  type Embedder,
-  type ExportFile,
-  type Memory,
-  type Persona,
-  STARTER_PERSONAS,
-} from '@privatmemo/core';
+import { createExport, type ExportFile, type Memory, type Persona, STARTER_PERSONAS } from '@privatmemo/core';
 import {
   createContext,
   type ReactNode,
@@ -15,7 +8,9 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import type { EmbedderSwitch, RecallState } from './embedding/embedderSwitch';
 import type { ApiClient, Health } from './lib/api';
 import { sendMessage } from './lib/chatController';
 import { monotonicClock } from './lib/clock';
@@ -24,7 +19,8 @@ import type { AppData, AppStore, Profile } from './storage/store';
 export interface Services {
   store: AppStore;
   api: ApiClient;
-  embedder: Embedder;
+  /** Chooses between the sentence model and word matching, turn by turn. */
+  embedders: EmbedderSwitch;
 }
 
 export interface PendingReply {
@@ -52,7 +48,8 @@ export interface AppContextValue {
   notice: string | null;
   /** The memory most recently forgotten, kept so the action can be undone. */
   lastForgotten: Memory | null;
-  embedderId: string;
+  /** How memories are being found right now. */
+  recall: RecallState;
   start(name: string, companion: Persona): Promise<void>;
   selectCompanion(id: string): Promise<void>;
   send(text: string): Promise<void>;
@@ -99,7 +96,8 @@ export function AppProvider({
   initialData?: AppData | null;
   children: ReactNode;
 }) {
-  const { store, api, embedder } = services;
+  const { store, api, embedders } = services;
+  const recall = useSyncExternalStore(embedders.subscribe, embedders.state, embedders.state);
   const [data, setData] = useState<AppData | null>(initialData);
   const [storageFailed, setStorageFailed] = useState(false);
   const [pending, setPending] = useState<PendingReply | null>(null);
@@ -137,6 +135,12 @@ export function AppProvider({
       mounted.current = false;
     };
   }, [loadFromStorage, api]);
+
+  // The model is about 36 MiB on a first visit, so it is only fetched once someone has started using the app.
+  const hasProfile = Boolean(data?.profile);
+  useEffect(() => {
+    if (hasProfile) embedders.start();
+  }, [hasProfile, embedders]);
 
   const saveProfile = useCallback(
     async (profile: Profile) => {
@@ -187,7 +191,15 @@ export function AppProvider({
       setPending({ companionId: companion.id, userText: text.trim(), text: '' });
       try {
         const result = await sendMessage(
-          { store, api, embedder, now: clock, newId: () => crypto.randomUUID() },
+          {
+            store,
+            api,
+            // Taken once: the model may finish loading, or stop, while this turn is running.
+            embedder: embedders.current(),
+            fallbackEmbedder: embedders.fallback,
+            now: clock,
+            newId: () => crypto.randomUUID(),
+          },
           {
             text,
             companion,
@@ -226,7 +238,7 @@ export function AppProvider({
         setPending(null);
       }
     },
-    [store, api, embedder, saveProfile, clock],
+    [store, api, embedders, saveProfile, clock],
   );
 
   const forget = useCallback(
@@ -315,7 +327,7 @@ export function AppProvider({
       health,
       notice,
       lastForgotten,
-      embedderId: embedder.id,
+      recall,
       start,
       selectCompanion,
       send,
@@ -335,7 +347,7 @@ export function AppProvider({
       health,
       notice,
       lastForgotten,
-      embedder.id,
+      recall,
       start,
       selectCompanion,
       send,

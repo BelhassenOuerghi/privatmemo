@@ -1,6 +1,13 @@
-import { createExport, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import {
+  createExport,
+  type Embedder,
+  HashingEmbedder,
+  type Memory,
+  STARTER_PERSONAS,
+} from '@privatmemo/core';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { monotonicClock } from '../src/lib/clock';
 import { type AppContextValue, AppProvider, useApp } from '../src/state';
@@ -51,7 +58,10 @@ async function setup(chat: ApiClient['chat']) {
   const api: ApiClient = { chat, extract: async () => [], health: async () => null };
   let captured: AppContextValue | null = null;
   renderToString(
-    <AppProvider services={{ store, api, embedder }} initialData={data}>
+    <AppProvider
+      services={{ store, api, embedders: createEmbedderSwitch(embedder, null) }}
+      initialData={data}
+    >
       <Grab
         onValue={(value) => {
           captured = value;
@@ -200,5 +210,49 @@ describe('monotonicClock', () => {
     const times = [10, 10, 10, 4, 50];
     const clock = monotonicClock(() => times.shift() ?? 0);
     expect([clock(), clock(), clock(), clock(), clock()]).toEqual([10, 11, 12, 13, 50]);
+  });
+});
+
+describe('how memories are found', () => {
+  it('reports the recall mode, and uses whichever embedder is current when a message is sent', async () => {
+    const store = new InMemoryStore();
+    const data = initial();
+    await store.replaceAll(data);
+    const model: Embedder = {
+      id: 'model-test',
+      dim: embedder.dim,
+      calibration: embedder.calibration,
+      storesVectors: true,
+      embed: (texts) => embedder.embed(texts),
+    };
+    const embedders = createEmbedderSwitch(embedder, async () => model);
+    const api: ApiClient = { chat: async () => reply, extract: async () => [], health: async () => null };
+    let captured: AppContextValue | null = null;
+    renderToString(
+      <AppProvider services={{ store, api, embedders }} initialData={data}>
+        <Grab
+          onValue={(value) => {
+            captured = value;
+          }}
+        />
+      </AppProvider>,
+    );
+    const app = captured as unknown as AppContextValue;
+    expect(app.recall).toEqual({ mode: 'word-matching' });
+
+    // Before the model is ready, a turn matches words and leaves no stored vector behind.
+    await app.send('I am vegetarian.');
+    const first = (await store.load()).messages.at(-1);
+    expect(first?.inspection?.embedder).toBe(embedder.id);
+
+    embedders.start();
+    await tick();
+    expect(embedders.state()).toEqual({ mode: 'meaning' });
+    await app.send('I moved to Berlin last month.');
+    const second = (await store.load()).messages.at(-1);
+    expect(second?.inspection?.embedder).toBe('model-test');
+    expect((await store.load()).memories.every((memory) => memory.embedding?.model === 'model-test')).toBe(
+      true,
+    );
   });
 });
