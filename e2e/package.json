@@ -1,0 +1,16 @@
+{
+  "name": "@privatmemo/e2e",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Browser tests: the built app, served by the Worker, driven in a real browser.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.19.4"
+  }
+}

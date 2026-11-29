@@ -4,6 +4,8 @@ dist/
 .wrangler/
 *.tsbuildinfo
 coverage/
+test-results/
+playwright-report/
 
 # the embedding model: downloaded and verified by `pnpm fetch-model`, never committed
 apps/web/public/models/
