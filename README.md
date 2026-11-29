@@ -1,36 +1,125 @@
 # PrivatMemo
 
+[![CI](https://github.com/BelhassenOuerghi/privatmemo/actions/workflows/ci.yml/badge.svg)](https://github.com/BelhassenOuerghi/privatmemo/actions/workflows/ci.yml)
+![licence](https://img.shields.io/badge/licence-MIT-green)
+
 **AI companions whose memory stays with you.**
 
-PrivatMemo is a chat app with persistent companions (a mentor, a language partner, an interview coach, or one you define). What makes it different is how it treats memory:
+PrivatMemo is a chat app with persistent companions: a mentor, a language partner, an interview coach, or one you define. What makes it different is how it treats memory.
 
-- **You can see it.** Every reply shows which memories it used and how each one scored.
+- **You can see it.** Every reply shows which memories it used, how each one scored, what was saved from your message, and what was sent to the model.
 - **You own it.** The memory lives in your browser. You can correct it, delete it, and download all of it as one file.
-- **It is measured.** The repository will ship a benchmark that compares this memory with simpler approaches, and reports the results either way.
+- **It is measured.** The roadmap includes a benchmark against simpler approaches, reported whichever way it comes out. No numbers are claimed before they exist.
 
-It is a free, non-commercial project and runs entirely on free tiers.
+It is free, open source and non-commercial, and it is designed to run entirely on free tiers.
 
 ## Status
 
-The project is built in stages, and this file only claims what is merged.
+This file only claims what is merged.
 
-| Stage             | What it delivers                                                         | Status      |
-| ----------------- | ------------------------------------------------------------------------ | ----------- |
-| 1. Live demo      | Memory engine, edge API, web app, deployment                             | In progress |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                | Planned     |
-| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser | Planned     |
-| 4. Extras         | Memory map, consolidation, a fully on-device private mode                | Planned     |
+| Stage             | What it delivers                                                                  | Status                                                   |
+| ----------------- | --------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| 1. Live demo      | Memory engine, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                  |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                         | Planned ([#9](../../issues/9))                           |
+| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser          | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
+| 4. Extras         | Memory map, consolidation, a fully on-device private mode                         | Planned ([#12](../../issues/12))                         |
 
-Right now the repository contains the tooling and the continuous-integration pipeline. Features arrive one pull request at a time; see the [pull requests](../../pulls?q=is%3Apr) for the history.
+Two things are still open inside Stage 1:
 
-## Development
+- **Deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
+- **Semantic embeddings** ([#6](../../issues/6)). Recall currently uses a lexical embedder that matches words and spelling, not meaning.
+
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph Browser["Your browser"]
+    UI["Web app (React)"]
+    Engine["Memory engine<br/>extract, score, recall, reconcile"]
+    DB[("IndexedDB<br/>memories, conversations")]
+    UI <--> Engine
+    Engine <--> DB
+  end
+  subgraph Edge["Cloudflare Worker"]
+    API["/api/chat<br/>/api/extract<br/>/api/health"]
+    Quota[("Durable Object<br/>daily request counter")]
+    API <--> Quota
+  end
+  Providers["Model providers<br/>Groq, Workers AI, OpenRouter"]
+  UI -- "prompt for one reply" --> API
+  API -- "first provider that writes" --> Providers
+```
+
+Every message goes through the same loop:
+
+1. **Recall.** The message is embedded in the browser and the stored memories are ranked: `score = 0.5 × relevance + 0.2 × recency + 0.3 × importance`. A memory below a relevance threshold is not eligible, however recent or important it is.
+2. **Reply.** The companion's description, the recalled memories and the recent turns are sent to the Worker, which forwards them to the first model provider that starts writing. If none can be reached, the browser writes a scripted reply and says so.
+3. **Learn.** If the message looks worth remembering, memories are extracted from it: by a model when one is available (a second request, carrying the message and at most eight closely related memories), otherwise by rules in the browser. The result is reconciled with what is known: a repeat reinforces a memory, a contradiction replaces it (the old one is kept, marked as replaced), and anything else is added.
+
+Each step is recorded with the reply. That record is what the Memory Inspector shows, including everything that left the browser.
+
+### What is hand-set, and will be measured
+
+The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. Stages 2 and 3 exist to measure and replace them.
+
+## Privacy
+
+|                                 | Where it goes                                                                                                                                                                                                                                            |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Your memories and conversations | Nowhere. They are stored in your browser.                                                                                                                                                                                                                |
+| Each message you send           | To a model provider, with the few memories chosen for it and the recent turns, to write the reply. A message that looks worth remembering is sent once more, with closely related memories, to extract what to remember. This project stores none of it. |
+| An account                      | There is none. No email address or password is collected.                                                                                                                                                                                                |
+
+PrivatMemo does not claim that nothing leaves your device: in the standard mode each message does. The page is served with a Content-Security-Policy that only allows connections to its own origin, and fonts are bundled, so the browser itself blocks any other destination. The full description is in [PRIVACY.md](PRIVACY.md).
+
+## Run it locally
+
+Requires Node 22 or later and pnpm.
 
 ```bash
 pnpm install
-pnpm check      # lint, typecheck, tests with coverage, build
+pnpm dev            # web app on http://localhost:5173, API on http://localhost:8787
 ```
 
-How changes are made, reviewed and merged is described in [CONTRIBUTING.md](CONTRIBUTING.md).
+It works with no keys at all: replies are scripted, and the memory system runs for real. To get model-written replies, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` and add a key and a model id for any one provider.
+
+```bash
+pnpm check          # lint, typecheck, tests with coverage, build
+```
+
+## Deploy
+
+The whole app is one Cloudflare Worker on the free plan.
+
+```bash
+pnpm build
+pnpm --filter @privatmemo/api run deploy
+pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY   # or another provider's key
+```
+
+Set the model ids in `apps/api/wrangler.jsonc`; a provider is only used when both its key and its model id are set. After that, a merge to `main` deploys automatically once the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy job reports that it is not configured and stops.
+
+## Repository layout
+
+| Path                             | What it is                                                                                             |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [`packages/core`](packages/core) | The memory engine. Pure TypeScript, no DOM, no network.                                                |
+| [`apps/api`](apps/api)           | The Cloudflare Worker: model proxy with fallback, extraction endpoint, daily quota.                    |
+| [`apps/web`](apps/web)           | The web app: landing page, companions, chat with the Memory Inspector, memory page, export and import. |
+
+## How it is developed
+
+Every change goes through an issue, a branch, a pull request, CI (lint, typecheck, tests with coverage, build) and a review before it is merged. The [closed pull requests](../../pulls?q=is%3Apr+is%3Aclosed) show the review findings and the commits that fixed them. Details are in [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Prior art, and how this differs
+
+- **[a16z-infra/companion-app](https://github.com/a16z-infra/companion-app)** is the tutorial that popularised the "companion with memory" genre. Its memory is a similarity search over a character's fixed backstory plus the last lines of the chat. PrivatMemo remembers things about the _user_, formed over time, and shows them.
+- **mem0, Zep and Letta** are memory layers for developers building agents. PrivatMemo is an end-user app in which the memory is visible and editable by the person it is about, and it stores that memory on their device.
+- **LongMemEval and LoCoMo** are public benchmarks for long-conversation memory. Stage 2 uses them; no results are claimed yet.
+
+Nothing here is presented as a new idea in itself. What this repository contributes is the combination: memory the user can inspect and take away, a design that costs nothing to run, and a commitment to measure it.
 
 ## Author
 
