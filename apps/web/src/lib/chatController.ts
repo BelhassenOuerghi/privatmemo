@@ -34,6 +34,10 @@ export interface ChatDeps {
   store: AppStore;
   api: ApiClient;
   embedder: Embedder;
+  /**
+   * The time in milliseconds. It must never return the same value twice: the message, its reply and
+   * anything stored in between are ordered by it. See `monotonicClock`.
+   */
   now: () => number;
   newId: () => string;
 }

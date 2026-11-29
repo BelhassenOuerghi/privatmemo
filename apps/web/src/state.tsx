@@ -18,6 +18,7 @@ import {
 } from 'react';
 import type { ApiClient, Health } from './lib/api';
 import { sendMessage } from './lib/chatController';
+import { monotonicClock } from './lib/clock';
 import type { AppData, AppStore, Profile } from './storage/store';
 
 export interface Services {
@@ -110,6 +111,8 @@ export function AppProvider({
   const dataRef = useRef(data);
   dataRef.current = data;
   const busyRef = useRef(false);
+  // One clock for everything this session stores, so no two messages share a timestamp.
+  const clock = useRef(monotonicClock()).current;
   const mounted = useRef(true);
 
   const loadFromStorage = useCallback(() => {
@@ -184,7 +187,7 @@ export function AppProvider({
       setPending({ companionId: companion.id, userText: text.trim(), text: '' });
       try {
         const result = await sendMessage(
-          { store, api, embedder, now: () => Date.now(), newId: () => crypto.randomUUID() },
+          { store, api, embedder, now: clock, newId: () => crypto.randomUUID() },
           {
             text,
             companion,
@@ -223,7 +226,7 @@ export function AppProvider({
         setPending(null);
       }
     },
-    [store, api, embedder, saveProfile],
+    [store, api, embedder, saveProfile, clock],
   );
 
   const forget = useCallback(

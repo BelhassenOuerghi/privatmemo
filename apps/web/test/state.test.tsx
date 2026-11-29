@@ -1,7 +1,8 @@
 import { createExport, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
 import { renderToString } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
+import { monotonicClock } from '../src/lib/clock';
 import { type AppContextValue, AppProvider, useApp } from '../src/state';
 import { type AppData, InMemoryStore } from '../src/storage/store';
 
@@ -163,5 +164,41 @@ describe('import', () => {
     expect(stored.memories[0]).not.toHaveProperty('embedding');
     expect(stored.profile?.name).toBe('Sam');
     expect(stored.companions.map((c) => c.id)).toContain(stored.profile?.activeCompanionId);
+  });
+});
+
+describe('message order', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gives a message and its reply different timestamps even when the clock does not move', async () => {
+    // A scripted reply needs no network, so both can be written within one millisecond.
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { app, store } = await setup(async () => ({
+      kind: 'unavailable',
+      reason: 'offline',
+      posted: false,
+    }));
+    await app.send('I live in Lisbon.');
+    await app.send('I moved to Berlin last month.');
+
+    const stored = (await store.load()).messages;
+    expect(stored.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant']);
+    const stamps = stored.map((message) => message.createdAt);
+    expect(new Set(stamps).size).toBe(4);
+    expect(stamps).toEqual([...stamps].sort((a, b) => a - b));
+  });
+});
+
+describe('monotonicClock', () => {
+  it('follows the real clock while it moves', () => {
+    const times = [10, 20, 35];
+    const clock = monotonicClock(() => times.shift() ?? 0);
+    expect([clock(), clock(), clock()]).toEqual([10, 20, 35]);
+  });
+
+  it('steps forward by one when the real clock stands still or goes back', () => {
+    const times = [10, 10, 10, 4, 50];
+    const clock = monotonicClock(() => times.shift() ?? 0);
+    expect([clock(), clock(), clock(), clock(), clock()]).toEqual([10, 11, 12, 13, 50]);
   });
 });
