@@ -9,28 +9,47 @@ export interface Dataset {
   messages: { text: string; relevant: string[]; ambiguous: string[] }[];
   /** Messages that change something known, each with the memory it replaces. */
   updates: { text: string; replaces: string; ambiguous: string[] }[];
-  /** Two statements that say the same thing, different things, opposite things, or the same words in another order. */
-  statements: { a: string; b: string; kind: 'same' | 'different' | 'negation' | 'reordered' }[];
+  /** Two statements that say the same thing, different things, or the opposite with "not". */
+  statements: { a: string; b: string; kind: 'same' | 'different' | 'negation'; note?: string }[];
+  /** The model is an English model. These show what happens outside English. */
+  languages: {
+    sets: { language: string; memories: string[]; messages: string[] }[];
+    acrossLanguages: { memory: string; questions: { language: string; text: string }[] };
+  };
 }
 
 export interface MessagePair extends Scored {
   message: string;
   memory: string;
+  /** Pairs nobody could label with confidence. They are measured and shown, and left out of every rule. */
+  ambiguous: boolean;
 }
 
 export interface StatementPair {
   a: string;
   b: string;
   kind: Dataset['statements'][number]['kind'];
+  note?: string;
   score: number;
 }
 
+export interface LanguageResult {
+  language: string;
+  /** Similarity of every message with every memory of the same language. None of them are related. */
+  unrelated: number[];
+  /** The same messages against the memories in English, which is how the app stores them. Also unrelated. */
+  unrelatedToEnglish: number[];
+  /** The question about the user's city in this language, against the memory in English. */
+  acrossLanguages: number;
+}
+
 export interface Measured {
-  /** Every message against every memory, except the pairs marked ambiguous. */
+  /** Every message against every memory. */
   recall: MessagePair[];
   /** Every update against every memory; the positive is the memory it replaces. */
   related: MessagePair[];
   statements: StatementPair[];
+  languages: LanguageResult[];
 }
 
 type Embed = (texts: string[]) => Promise<number[][]>;
@@ -43,21 +62,18 @@ async function against(
   const keys = Object.keys(memories);
   const memoryVectors = await embed(keys.map((key) => memories[key] as string));
   const messageVectors = await embed(messages.map((message) => message.text));
-  const pairs: MessagePair[] = [];
-  messages.forEach((message, m) => {
-    keys.forEach((key, k) => {
+  return messages.flatMap((message, m) =>
+    keys.map((key, k) => {
       const positive = message.positive.includes(key);
-      // A pair nobody could label with confidence says nothing about a cut-off, so it is left out.
-      if (!positive && message.ambiguous.includes(key)) return;
-      pairs.push({
+      return {
         message: message.text,
         memory: memories[key] as string,
         positive,
+        ambiguous: !positive && message.ambiguous.includes(key),
         score: cosine(messageVectors[m] ?? [], memoryVectors[k] ?? []),
-      });
-    });
-  });
-  return pairs;
+      };
+    }),
+  );
 }
 
 export async function measure(embed: Embed, data: Dataset): Promise<Measured> {
@@ -79,16 +95,44 @@ export async function measure(embed: Embed, data: Dataset): Promise<Measured> {
       ambiguous: update.ambiguous,
     })),
   );
+
   const first = await embed(data.statements.map((pair) => pair.a));
   const second = await embed(data.statements.map((pair) => pair.b));
   const statements = data.statements.map((pair, index) => ({
     ...pair,
     score: cosine(first[index] ?? [], second[index] ?? []),
   }));
-  return { recall, related, statements };
+
+  const [englishMemory = []] = await embed([data.languages.acrossLanguages.memory]);
+  const questions = await embed(data.languages.acrossLanguages.questions.map((question) => question.text));
+  const languages: LanguageResult[] = [];
+  const englishMemories = await embed(data.languages.sets[0]?.memories ?? []);
+  for (const set of data.languages.sets) {
+    const memoryVectors = await embed(set.memories);
+    const messageVectors = await embed(set.messages);
+    const question = data.languages.acrossLanguages.questions.findIndex((q) => q.language === set.language);
+    languages.push({
+      language: set.language,
+      unrelated: messageVectors.flatMap((message) => memoryVectors.map((memory) => cosine(message, memory))),
+      unrelatedToEnglish: messageVectors.flatMap((message) =>
+        englishMemories.map((memory) => cosine(message, memory)),
+      ),
+      acrossLanguages: cosine(questions[question] ?? [], englishMemory),
+    });
+  }
+  return { recall, related, statements, languages };
 }
 
-/** The statement pairs the duplicate cut-off is chosen on: same meaning against different meaning. */
+/** The pairs a rule is run on: everything that could be labelled with confidence. */
+export function labelled(pairs: readonly MessagePair[]): MessagePair[] {
+  return pairs.filter((pair) => !pair.ambiguous);
+}
+
+/**
+ * The statement pairs the duplicate cut-off is chosen on: same meaning against different
+ * meaning. Denials written with "not", "no" or "never" are left out, because the engine
+ * recognises those words and keeps such a pair apart whatever it scores.
+ */
 export function duplicatePairs(statements: readonly StatementPair[]): Scored[] {
   return statements
     .filter((pair) => pair.kind === 'same' || pair.kind === 'different')

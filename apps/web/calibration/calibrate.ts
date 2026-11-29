@@ -2,9 +2,12 @@
  * Measures both embedders on the labelled sentences in `pairs.json`, applies the rules in
  * `analysis.ts`, and writes `REPORT.md`. Run it with `pnpm calibrate` after `pnpm fetch-model`.
  *
- * The output is deterministic: the same files give the same report, byte for byte.
+ * The same files give the same report, byte for byte. CI runs this script and fails if the
+ * committed report differs from what it produces.
  */
+import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { HASHING_CALIBRATION, HashingEmbedder, type SimilarityCalibration } from '@privatmemo/core';
 import { SENTENCE_CALIBRATION, SENTENCE_MODEL } from '../src/embedding/model';
 import {
@@ -12,6 +15,8 @@ import {
   chooseMinRelevance,
   chooseRelated,
   DUPLICATE_MARGIN,
+  F1_TOLERANCE,
+  leaveOneOut,
   quality,
   RELATED_RECALL_TARGET,
   RELEVANCE_GRID,
@@ -19,7 +24,7 @@ import {
   summarize,
 } from './analysis';
 import { loadDataset, loadLocalEncoder } from './loadModel';
-import { duplicatePairs, type Measured, measure } from './measure';
+import { duplicatePairs, labelled, type Measured, type MessagePair, measure } from './measure';
 
 const f2 = (value: number) => value.toFixed(2);
 const f3 = (value: number) => value.toFixed(3);
@@ -29,6 +34,15 @@ const table = (head: string[], rows: string[][]) =>
     `| ${head.map(() => '---').join(' | ')} |`,
     ...rows.map((row) => `| ${row.join(' | ')} |`),
   ].join('\n');
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+/** "0.30 in 22 of 25, 0.25 in 3 of 25" */
+const picks = (runs: Map<number, number>) => {
+  const total = [...runs.values()].reduce((sum, n) => sum + n, 0);
+  return [...runs]
+    .sort(([, a], [, b]) => b - a)
+    .map(([value, n]) => `${f2(value)} in ${n} of ${total}`)
+    .join(', ');
+};
 
 const data = await loadDataset();
 const manifest = JSON.parse(await readFile(new URL('../model.manifest.json', import.meta.url), 'utf8')) as {
@@ -65,18 +79,17 @@ const subjects: Subject[] = [
 ];
 const [, sentence] = subjects as [Subject, Subject];
 
-const distribution = (pairs: readonly Scored[], positive: boolean) =>
-  summarize(pairs.filter((pair) => pair.positive === positive).map((pair) => pair.score));
-
-/** How many memories that the message does not replace would be sent along, per message. */
-const extrasPerMessage = (subject: Subject, threshold: number) =>
-  quality(subject.measured.related, threshold).falsePositives / data.updates.length;
+const scores = (pairs: readonly Scored[], positive: boolean) =>
+  pairs.filter((pair) => pair.positive === positive).map((pair) => pair.score);
+const byMessage = (pair: MessagePair) => pair.message;
 
 const lines: string[] = [];
 /** Adds blocks to the report, each followed by a blank line. */
 const say = (...blocks: string[]) => {
   for (const block of blocks) lines.push(block, '');
 };
+
+// ---------------------------------------------------------------------------------------------
 
 say(
   '# Similarity cut-offs: how they were set',
@@ -88,8 +101,9 @@ say(
 say(
   '## Read this first',
   [
-    `- The sentences are hand-written by the project's author: ${Object.keys(data.memories).length} memories, ${data.messages.length} messages, ${data.updates.length} messages that change something known, and ${data.statements.length} pairs of statements. That is enough to place a cut-off sensibly. It is not a benchmark.`,
-    '- The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic.',
+    `- The sentences are hand-written by the project's author: ${Object.keys(data.memories).length} memories, ${data.messages.length} messages, ${data.updates.length} messages that change something known, and ${data.statements.length} pairs of statements. That is enough to see where a cut-off cannot be and roughly where it can. It is not a benchmark.`,
+    '- The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic. Each section says how much its choice moves when single examples are left out.',
+    '- **English only.** The model is an English model and every labelled sentence is English. Section 4 shows what happens in other languages: the cut-offs do not hold there.',
     '- The messages were written to share few words with the memory they refer to, because that is the case a sentence model exists for. Word hashing is at a disadvantage here by design, and the comparison shows that the model does what it is for, not how much better it is in general.',
     '- A public benchmark with baselines and confidence intervals is a later stage of this project.',
   ].join('\n'),
@@ -117,17 +131,22 @@ say(
   ),
 );
 
+// ----------------------------------------------------------------------------------- 1. Recall
+
+const recallOf = (subject: Subject) => labelled(subject.measured.recall);
+const ambiguousRecall = sentence.measured.recall.filter((pair) => pair.ambiguous);
+
 say(
   '## 1. Recall: is this memory relevant to this message?',
-  `Every message is scored against every memory. ${sentence.measured.recall.filter((pair) => pair.positive).length} pairs are labelled relevant and ${sentence.measured.recall.filter((pair) => !pair.positive).length} irrelevant; pairs that could be argued either way are left out.`,
-  '**Rule:** the cut-off with the best F1 on a 0.05 grid; of equally good ones, the highest.',
+  `Every message is scored against every memory. ${scores(recallOf(sentence), true).length} pairs are labelled relevant and ${scores(recallOf(sentence), false).length} irrelevant. ${count(ambiguousRecall.length, 'pair', 'pairs')} could be argued either way; they are left out of the rule and shown at the end of this section.`,
+  `**Rule:** on a 0.05 grid, of the cut-offs whose F1 is within ${f2(F1_TOLERANCE)} of the best, the highest. The set is too small to tell such F1 values apart, and between equally good cut-offs it is better to leave a memory out than to send a wrong one to a model provider.`,
 );
 say(
   table(
     ['Embedder', 'Relevant: min', 'median', 'Irrelevant: median', '95th pct', 'max'],
     subjects.map((subject) => {
-      const relevant = distribution(subject.measured.recall, true);
-      const irrelevant = distribution(subject.measured.recall, false);
+      const relevant = summarize(scores(recallOf(subject), true));
+      const irrelevant = summarize(scores(recallOf(subject), false));
       return [
         subject.label,
         f3(relevant.min),
@@ -145,7 +164,7 @@ say(
     RELEVANCE_GRID.map((threshold) => [
       f2(threshold),
       ...subjects.flatMap((subject) => {
-        const q = quality(subject.measured.recall, threshold);
+        const q = quality(recallOf(subject), threshold);
         return [f2(q.recall), f2(q.precision), f2(q.f1)];
       }),
     ]),
@@ -155,10 +174,10 @@ say(
   table(
     ['Embedder', 'Rule picks', 'In the code', 'Recall there', 'Precision there', 'Wrongly recalled'],
     subjects.map((subject) => {
-      const q = quality(subject.measured.recall, subject.configured.minRelevance);
+      const q = quality(recallOf(subject), subject.configured.minRelevance);
       return [
         subject.label,
-        f2(chooseMinRelevance(subject.measured.recall)),
+        f2(chooseMinRelevance(recallOf(subject))),
         f2(subject.configured.minRelevance),
         f2(q.recall),
         f2(q.precision),
@@ -167,7 +186,16 @@ say(
     }),
   ),
 );
-const missed = sentence.measured.recall
+
+const bestF1 = Math.max(...RELEVANCE_GRID.map((threshold) => quality(recallOf(sentence), threshold).f1));
+const band = RELEVANCE_GRID.filter(
+  (threshold) => bestF1 - quality(recallOf(sentence), threshold).f1 <= F1_TOLERANCE,
+);
+say(
+  `**How firm is this?** For the sentence model, every cut-off from ${f2(Math.min(...band))} to ${f2(Math.max(...band))} is within the tolerance; the rule takes the top of that band. With each message left out in turn, the rule picks ${picks(leaveOneOut(recallOf(sentence), byMessage, chooseMinRelevance))}. What the data supports is the band, not a point in it.`,
+);
+
+const missed = recallOf(sentence)
   .filter((pair) => pair.positive && pair.score < sentence.configured.minRelevance)
   .sort((a, b) => a.score - b.score);
 say(
@@ -177,20 +205,43 @@ say(
     : missed.map((pair) => `- ${f3(pair.score)}: "${pair.message}" and "${pair.memory}"`).join('\n'),
   'Most of these need a step of reasoning that sentence similarity does not make: the message and the memory are about the same thing without saying similar things.',
 );
-const bestF1 = Math.max(
-  ...RELEVANCE_GRID.map((threshold) => quality(sentence.measured.recall, threshold).f1),
+
+const asIrrelevant = quality(
+  sentence.measured.recall.map((pair) => ({ score: pair.score, positive: pair.positive })),
+  sentence.configured.minRelevance,
 );
-const nearBest = RELEVANCE_GRID.filter(
-  (threshold) => bestF1 - quality(sentence.measured.recall, threshold).f1 <= 0.02,
+const asRelevant = quality(
+  sentence.measured.recall.map((pair) => ({ score: pair.score, positive: pair.positive || pair.ambiguous })),
+  sentence.configured.minRelevance,
 );
 say(
-  `With ${sentence.measured.recall.filter((pair) => pair.positive).length} relevant pairs, small differences in F1 are noise: every cut-off from ${f2(Math.min(...nearBest))} to ${f2(Math.max(...nearBest))} is within 0.02 of the best. Inside that range the rule's tie-break decides, and it prefers leaving a memory out to putting a wrong one into the prompt.`,
+  '**The pairs that were left out.** Whether these count as relevant is a matter of opinion, which is why no rule uses them. They still change the picture:',
+  table(
+    ['Message', 'Memory', ...subjects.map((subject) => subject.label)],
+    sentence.measured.recall
+      .map((pair, index) => ({ pair, index }))
+      .filter(({ pair }) => pair.ambiguous)
+      .sort((x, y) => y.pair.score - x.pair.score)
+      .map(({ pair, index }) => [
+        pair.message,
+        pair.memory,
+        ...subjects.map((subject) => f3(subject.measured.recall[index]?.score ?? Number.NaN)),
+      ]),
+  ),
+  `At ${f2(sentence.configured.minRelevance)} the sentence model recalls ${ambiguousRecall.filter((pair) => pair.score >= sentence.configured.minRelevance).length} of these ${ambiguousRecall.length}. Counted as irrelevant, its precision there is ${f2(asIrrelevant.precision)} with ${asIrrelevant.falsePositives} wrongly recalled, not ${f2(quality(recallOf(sentence), sentence.configured.minRelevance).precision)}. Counted as relevant, its recall is ${f2(asRelevant.recall)}.`,
 );
+
+// ---------------------------------------------------------------------------------- 2. Related
+
+const relatedOf = (subject: Subject) => labelled(subject.measured.related);
+/** How many memories that the message does not replace would be sent along, per message. */
+const extrasPerMessage = (subject: Subject, threshold: number) =>
+  quality(relatedOf(subject), threshold).falsePositives / data.updates.length;
 
 say(
   '## 2. Related: could this message replace this memory?',
   `Each of the ${data.updates.length} messages changes one stored memory. That memory should reach the extractor; every other memory that is sent along leaves the browser for no reason.`,
-  `**Rule:** the highest cut-off on the same grid that still offers the replaced memory for at least ${Math.round(RELATED_RECALL_TARGET * 100)}% of the messages.`,
+  `**Rule:** the highest cut-off on the same grid that offers the replaced memory for at least ${Math.round(RELATED_RECALL_TARGET * 100)}% of the messages, and still does when any one message is left out.`,
 );
 say(
   table(
@@ -204,7 +255,7 @@ say(
     RELEVANCE_GRID.map((threshold) => [
       f2(threshold),
       ...subjects.flatMap((subject) => [
-        f2(quality(subject.measured.related, threshold).recall),
+        f2(quality(relatedOf(subject), threshold).recall),
         f2(extrasPerMessage(subject, threshold)),
       ]),
     ]),
@@ -215,24 +266,38 @@ say(
     ['Embedder', 'Rule picks', 'In the code', 'Replaced memory offered', 'Other memories sent per message'],
     subjects.map((subject) => [
       subject.label,
-      f2(chooseRelated(subject.measured.related)),
+      f2(chooseRelated(relatedOf(subject))),
       f2(subject.configured.related),
-      f2(quality(subject.measured.related, subject.configured.related).recall),
+      f2(quality(relatedOf(subject), subject.configured.related).recall),
       f2(extrasPerMessage(subject, subject.configured.related)),
     ]),
   ),
 );
+const notOffered = relatedOf(sentence)
+  .filter((pair) => pair.positive && pair.score < sentence.configured.related)
+  .sort((a, b) => a.score - b.score);
+say(
+  `**How firm is this?** With each message left out in turn, the rule picks ${picks(leaveOneOut(relatedOf(sentence), byMessage, chooseRelated))} for the sentence model.`,
+  `Replaced memories the sentence model does not offer at ${f2(sentence.configured.related)}:`,
+  notOffered.length === 0
+    ? 'None.'
+    : notOffered.map((pair) => `- ${f3(pair.score)}: "${pair.message}" and "${pair.memory}"`).join('\n'),
+  'A memory that is not offered can still be replaced: the engine also replaces by slot, so a new city replaces the old one whatever the score. What is lost is the chance for the extracting model to say so itself.',
+);
 
-const kinds = {
-  same: 'same meaning',
-  different: 'different',
-  negation: 'opposite',
-  reordered: 'same words, other order',
-} as const;
+// ------------------------------------------------------------------------------- 3. Duplicates
+
+const kinds = { same: 'same meaning', different: 'different', negation: 'denied with "not"' } as const;
+const statementsOf = (subject: Subject, kind: keyof typeof kinds) =>
+  subject.measured.statements.filter((pair) => pair.kind === kind);
+const different = statementsOf(sentence, 'different').sort((a, b) => b.score - a.score);
+const same = statementsOf(sentence, 'same').map((pair) => pair.score);
+const top = different[0];
+
 say(
   '## 3. Duplicates: is this the same statement again?',
   'Pairs of statements as the extractor writes them. Merging two that mean the same avoids a duplicate memory. Merging two that differ silently loses one, which is the worse mistake.',
-  `**Rule:** the lowest cut-off on a 0.01 grid at which no "different" pair would be merged, plus a margin of ${f2(DUPLICATE_MARGIN)}. Opposites are not part of the rule: the engine never merges a statement with its denial, whatever the score. The reordered pair is not part of it either, and is discussed below.`,
+  `**Rule:** the lowest cut-off on a 0.01 grid at which no "different" pair would be merged, plus a margin of ${f2(DUPLICATE_MARGIN)}; if no cut-off is safe, the strictest one. The "different" pairs include the hard cases on purpose: statements that differ only in a number, a day or a time, in the order of the same words, or by a prefix that denies. Denials written with "not", "no" or "never" are not part of the rule, because the engine looks for those words and keeps such a pair apart whatever it scores.`,
 );
 say(
   table(
@@ -243,7 +308,7 @@ say(
       .map(({ pair, index }) => [
         pair.a,
         pair.b,
-        kinds[pair.kind],
+        pair.note ? `${kinds[pair.kind]}: ${pair.note}` : kinds[pair.kind],
         ...subjects.map((subject) => f3(subject.measured.statements[index]?.score ?? Number.NaN)),
       ]),
   ),
@@ -264,25 +329,93 @@ say(
     }),
   ),
 );
-const reordered = sentence.measured.statements.find((pair) => pair.kind === 'reordered');
-const opposites = sentence.measured.statements
-  .filter((pair) => pair.kind === 'negation')
-  .map((pair) => pair.score);
+const hashingDuplicates = quality(
+  duplicatePairs((subjects[0] as Subject).measured.statements),
+  HASHING_CALIBRATION.duplicate,
+);
+const negations = statementsOf(sentence, 'negation').map((pair) => pair.score);
+const mergedParaphrases = quality(
+  duplicatePairs(sentence.measured.statements),
+  sentence.configured.duplicate,
+).truePositives;
+const duplicateItems = sentence.measured.statements
+  .filter((pair) => pair.kind === 'same' || pair.kind === 'different')
+  .map((pair) => ({ key: `${pair.a}|${pair.b}`, score: pair.score, positive: pair.kind === 'same' }));
 say(
   '### What this shows',
   [
-    '- **Similarity alone cannot tell a repeated fact from a different fact about the same thing.** For the sentence model the two groups overlap almost completely: paraphrases score between ' +
-      `${f3(Math.min(...sentence.measured.statements.filter((pair) => pair.kind === 'same').map((pair) => pair.score)))} and ${f3(Math.max(...sentence.measured.statements.filter((pair) => pair.kind === 'same').map((pair) => pair.score)))}, ` +
-      `different statements between ${f3(Math.min(...sentence.measured.statements.filter((pair) => pair.kind === 'different').map((pair) => pair.score)))} and ${f3(Math.max(...sentence.measured.statements.filter((pair) => pair.kind === 'different').map((pair) => pair.score)))}. The cut-off is therefore set for safety, and catches only near-verbatim repeats.`,
-    `- **A statement and its denial look alike** (${opposites.map(f3).join(', ')} for the sentence model). This is why the engine checks polarity separately instead of trusting the score.`,
-    reordered
-      ? `- **Word order is nearly invisible to both embedders.** "${reordered.a}" and "${reordered.b}" score ${subjects.map((subject) => `${f3(subject.measured.statements.find((pair) => pair.kind === 'reordered')?.score ?? Number.NaN)} (${subject.label.toLowerCase()})`).join(' and ')}, above every cut-off that would merge anything. Both embedders would merge them. This is a known limit, not something a cut-off can fix.`
+    `- **With the sentence model, similarity cannot tell a repeated fact from a different fact about the same thing.** Paraphrases score between ${f3(Math.min(...same))} and ${f3(Math.max(...same))}, different statements between ${f3(Math.min(...different.map((pair) => pair.score)))} and ${f3(Math.max(...different.map((pair) => pair.score)))}. The two ranges overlap almost completely.`,
+    top
+      ? `- **The highest-scoring different pairs differ in the detail that matters.** ${different
+          .slice(0, 4)
+          .map((pair) => `"${pair.a}" and "${pair.b}" score ${f3(pair.score)}`)
+          .join(
+            '; ',
+          )}. A sentence model places sentences by topic and wording, and a changed day, time or count barely moves them.`
       : '',
-    '- Deciding whether two statements say the same thing needs a model trained for that question. That is planned as part of the trained-models stage; until then a duplicate that is missed costs one extra line in the memory list, which the user can see and delete.',
+    mergedParaphrases === 0
+      ? `- **So the rule lands on ${f2(sentence.configured.duplicate)} for the model, the strictest value.** At that cut-off none of the ${same.length} paraphrases is merged. In effect the model is not used to merge statements: only a statement that is word for word the same counts as a repeat. A repeated fact in other words stays as a second line in the memory list, which the user can see and delete. A wrongly merged one would have been lost without a trace.`
+      : `- **So the rule lands on ${f2(sentence.configured.duplicate)} for the model.** At that cut-off it merges ${mergedParaphrases} of ${same.length} paraphrases. A repeated fact in other words stays as a second line in the memory list, which the user can see and delete. A wrongly merged one would have been lost without a trace.`,
+    `- **How firm is this?** With each pair left out in turn, the rule picks ${picks(leaveOneOut(duplicateItems, (item) => item.key, chooseDuplicate))}. The choice does not rest on one pair.`,
+    `- **Word hashing has the same blind spot for word order** and scores the reordered pair ${f3((subjects[0] as Subject).measured.statements.find((pair) => pair.note === 'same words, other order')?.score ?? Number.NaN)}. Its hand-set cut-off of ${f2(HASHING_CALIBRATION.duplicate)} merges ${hashingDuplicates.falsePositives} of the ${different.length} different pairs here.`,
+    `- **A statement and its denial look alike** to the model (${negations.map(f3).join(', ')} for the three "not" pairs). The engine keeps those apart by looking for the words. It does not recognise a denial made with a prefix, such as "uncomfortable", which is why those pairs are in the "different" group above.`,
+    '- Deciding whether two statements say the same thing needs a model trained for that question. That is planned as part of the trained-models stage.',
   ]
     .filter(Boolean)
     .join('\n'),
 );
+
+// -------------------------------------------------------------------------- 4. Other languages
+
+const lexicalLanguages = (subjects[0] as Subject).measured.languages;
+const others = sentence.measured.languages.filter((result) => result.language !== 'English');
+const cut = sentence.configured.minRelevance;
+const atOrAbove = (values: readonly number[], threshold: number) =>
+  values.filter((value) => value >= threshold).length;
+const total = (pick: (result: (typeof others)[number]) => readonly number[], from = others) =>
+  from.reduce((sum, result) => sum + atOrAbove(pick(result), cut), 0);
+const allPairs = others.reduce((sum, result) => sum + result.unrelated.length, 0);
+const lexicalPassed = lexicalLanguages
+  .filter((result) => result.language !== 'English')
+  .reduce((sum, result) => sum + atOrAbove(result.unrelated, HASHING_CALIBRATION.minRelevance), 0);
+const blind = others.filter((result) => atOrAbove(result.unrelated, cut) === result.unrelated.length);
+const notFound = others.filter((result) => result.acrossLanguages < cut);
+const passedEnglish = total((result) => result.unrelatedToEnglish);
+
+say(
+  '## 4. Other languages',
+  `The model was trained on English. Below are six memories and four messages that have nothing to do with any of them, translated into six languages by the project's author. Every pair is unrelated and should fall below the recall cut-off of ${f2(cut)}. The messages are scored twice: against the memories in the same language, and against the memories in English, which is how the app is meant to store them. The last column is the opposite test: a question about where the user lives, asked in that language, against the English memory "${data.languages.acrossLanguages.memory}". That one should score high.`,
+);
+say(
+  table(
+    [
+      'Language',
+      `Same language: unrelated pairs at or above ${f2(cut)}`,
+      'median',
+      `Against English memories: unrelated pairs at or above ${f2(cut)}`,
+      `Word hashing, same language: at or above ${f2(HASHING_CALIBRATION.minRelevance)}`,
+      'Question about the city, against the English memory',
+    ],
+    sentence.measured.languages.map((result, index) => [
+      result.language,
+      `${atOrAbove(result.unrelated, cut)} of ${result.unrelated.length}`,
+      f3(summarize(result.unrelated).median),
+      `${atOrAbove(result.unrelatedToEnglish, cut)} of ${result.unrelatedToEnglish.length}`,
+      `${atOrAbove(lexicalLanguages[index]?.unrelated ?? [], HASHING_CALIBRATION.minRelevance)} of ${lexicalLanguages[index]?.unrelated.length ?? 0}`,
+      f3(result.acrossLanguages),
+    ]),
+  ),
+);
+say(
+  [
+    `- **Within another language the recall gate fails open.** ${total((result) => result.unrelated)} of the ${allPairs} unrelated pairs in the six other languages pass it${blind.length > 0 ? `, and in ${blind.map((result) => result.language).join(', ')} every single one does` : ''}. Text the model cannot read turns into much the same vector whatever it says.`,
+    `- **Against English memories it fails closed.** ${passedEnglish === 0 ? 'None' : passedEnglish} of the ${allPairs} unrelated pairs ${passedEnglish === 1 ? 'passes' : 'pass'} when the memories are in English. The price is in the other direction: the question about the city reaches the cut-off in only ${others.length - notFound.length} of the ${others.length} other languages, so a message in another language mostly recalls nothing.`,
+    `- **Word hashing is not affected in the same way.** It compares the characters that are there, in any script, and lets through ${lexicalPassed} of the same ${allPairs} pairs.`,
+    '- **What follows for the app.** The model may only be used for text it can read, stored statements should be in English, and for anything else matching words is the better tool.',
+  ].join('\n'),
+);
+
+// --------------------------------------------------------------------------------- the values
 
 say(
   '## Values in the code',
@@ -294,7 +427,7 @@ say(
         f2(SENTENCE_CALIBRATION.minRelevance),
         f2(SENTENCE_CALIBRATION.related),
         f2(SENTENCE_CALIBRATION.duplicate),
-        'By the three rules above. A test fails if the code and the rules disagree.',
+        'By the three rules above, for English text. A test fails if the code and the rules disagree.',
       ],
       [
         `Word hashing (\`${hashing.id}\`)`,
@@ -307,13 +440,16 @@ say(
   ),
 );
 
-await writeFile(new URL('./REPORT.md', import.meta.url), `${lines.join('\n').trimEnd()}\n`);
+const report = fileURLToPath(new URL('./REPORT.md', import.meta.url));
+await writeFile(report, `${lines.join('\n').trimEnd()}\n`);
+// The repository's formatter pads the tables. Running it here keeps the committed file identical to this output.
+execFileSync('pnpm', ['-w', 'exec', 'biome', 'format', '--write', report], { stdio: 'ignore' });
 
-console.log(`wrote REPORT.md`);
+console.log('wrote REPORT.md');
 for (const subject of subjects) {
   const rule = {
-    minRelevance: chooseMinRelevance(subject.measured.recall),
-    related: chooseRelated(subject.measured.related),
+    minRelevance: chooseMinRelevance(recallOf(subject)),
+    related: chooseRelated(relatedOf(subject)),
     duplicate: chooseDuplicate(duplicatePairs(subject.measured.statements)),
   };
   console.log(

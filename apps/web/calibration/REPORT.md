@@ -6,8 +6,9 @@ The memory engine makes three decisions with a similarity score: whether a memor
 
 ## Read this first
 
-- The sentences are hand-written by the project's author: 20 memories, 25 messages, 20 messages that change something known, and 33 pairs of statements. That is enough to place a cut-off sensibly. It is not a benchmark.
-- The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic.
+- The sentences are hand-written by the project's author: 20 memories, 25 messages, 20 messages that change something known, and 42 pairs of statements. That is enough to see where a cut-off cannot be and roughly where it can. It is not a benchmark.
+- The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic. Each section says how much its choice moves when single examples are left out.
+- **English only.** The model is an English model and every labelled sentence is English. Section 4 shows what happens in other languages: the cut-offs do not hold there.
 - The messages were written to share few words with the memory they refer to, because that is the case a sentence model exists for. Word hashing is at a disadvantage here by design, and the comparison shows that the model does what it is for, not how much better it is in general.
 - A public benchmark with baselines and confidence intervals is a later stage of this project.
 
@@ -23,21 +24,21 @@ The memory engine makes three decisions with a similarity score: whether a memor
 
 ## 1. Recall: is this memory relevant to this message?
 
-Every message is scored against every memory. 24 pairs are labelled relevant and 464 irrelevant; pairs that could be argued either way are left out.
+Every message is scored against every memory. 24 pairs are labelled relevant and 463 irrelevant. 13 pairs could be argued either way; they are left out of the rule and shown at the end of this section.
 
-**Rule:** the cut-off with the best F1 on a 0.05 grid; of equally good ones, the highest.
+**Rule:** on a 0.05 grid, of the cut-offs whose F1 is within 0.02 of the best, the highest. The set is too small to tell such F1 values apart, and between equally good cut-offs it is better to leave a memory out than to send a wrong one to a model provider.
 
 | Embedder       | Relevant: min | median | Irrelevant: median | 95th pct | max   |
 | -------------- | ------------- | ------ | ------------------ | -------- | ----- |
-| Word hashing   | -0.093        | 0.000  | 0.000              | 0.076    | 0.299 |
-| Sentence model | 0.181         | 0.379  | 0.045              | 0.157    | 0.280 |
+| Word hashing   | -0.093        | 0.000  | 0.000              | 0.074    | 0.299 |
+| Sentence model | 0.181         | 0.379  | 0.045              | 0.155    | 0.266 |
 
 | Cut-off | Word hashing: recall | precision | F1   | Sentence model: recall | precision | F1   |
 | ------- | -------------------- | --------- | ---- | ---------------------- | --------- | ---- |
 | 0.10    | 0.08                 | 0.11      | 0.10 | 1.00                   | 0.19      | 0.32 |
-| 0.15    | 0.08                 | 0.14      | 0.11 | 1.00                   | 0.47      | 0.64 |
-| 0.20    | 0.08                 | 0.29      | 0.13 | 0.92                   | 0.79      | 0.85 |
-| 0.25    | 0.04                 | 0.25      | 0.07 | 0.83                   | 0.87      | 0.85 |
+| 0.15    | 0.08                 | 0.14      | 0.11 | 1.00                   | 0.48      | 0.65 |
+| 0.20    | 0.08                 | 0.29      | 0.13 | 0.92                   | 0.81      | 0.86 |
+| 0.25    | 0.04                 | 0.25      | 0.07 | 0.83                   | 0.91      | 0.87 |
 | 0.30    | 0.04                 | 1.00      | 0.08 | 0.75                   | 1.00      | 0.86 |
 | 0.35    | 0.04                 | 1.00      | 0.08 | 0.63                   | 1.00      | 0.77 |
 | 0.40    | 0.00                 | 1.00      | 0.00 | 0.33                   | 1.00      | 0.50 |
@@ -51,6 +52,8 @@ Every message is scored against every memory. 24 pairs are labelled relevant and
 | Word hashing   | 0.20       | 0.20        | 0.08         | 0.29            | 5                |
 | Sentence model | 0.30       | 0.30        | 0.75         | 1.00            | 0                |
 
+**How firm is this?** For the sentence model, every cut-off from 0.20 to 0.30 is within the tolerance; the rule takes the top of that band. With each message left out in turn, the rule picks 0.30 in 23 of 25, 0.25 in 2 of 25. What the data supports is the band, not a point in it.
+
 Relevant memories the sentence model misses at 0.30:
 
 - 0.181: "What gift should I get my wife for her birthday?" and "Is married to Sara"
@@ -62,13 +65,31 @@ Relevant memories the sentence model misses at 0.30:
 
 Most of these need a step of reasoning that sentence similarity does not make: the message and the memory are about the same thing without saying similar things.
 
-With 24 relevant pairs, small differences in F1 are noise: every cut-off from 0.20 to 0.30 is within 0.02 of the best. Inside that range the rule's tie-break decides, and it prefers leaving a memory out to putting a wrong one into the prompt.
+**The pairs that were left out.** Whether these count as relevant is a matter of opinion, which is why no rule uses them. They still change the picture:
+
+| Message                                                      | Memory                                        | Word hashing | Sentence model |
+| ------------------------------------------------------------ | --------------------------------------------- | ------------ | -------------- |
+| What does a doctor like me need to know about AI?            | Is preparing for a machine learning interview | 0.012        | 0.369          |
+| What does a doctor like me need to know about AI?            | Is writing a thesis on medical imaging        | 0.000        | 0.364          |
+| Is this snack safe for me to eat? It has nuts in it.         | Is vegetarian                                 | 0.106        | 0.345          |
+| How do I get better at speaking Spanish?                     | Is afraid of public speaking                  | 0.362        | 0.341          |
+| My dog needs more exercise.                                  | Goes running three times a week               | -0.065       | 0.341          |
+| I feel nervous about presenting to a big audience next week. | Is preparing for a machine learning interview | 0.084        | 0.280          |
+| Do you remember where my home is?                            | Is saving money to buy a house                | 0.019        | 0.279          |
+| I have a job interview coming up, how should I get ready?    | Is afraid of public speaking                  | -0.083       | 0.195          |
+| Any meat-free ideas for dinner tonight?                      | Is allergic to peanuts                        | -0.058       | 0.116          |
+| Should I have another espresso?                              | Often works night shifts                      | 0.069        | 0.109          |
+| Explain how a transformer model works.                       | Is writing a thesis on medical imaging        | 0.000        | 0.058          |
+| I have a job interview coming up, how should I get ready?    | Works as a physician                          | 0.000        | 0.042          |
+| Explain how a transformer model works.                       | Is preparing for a machine learning interview | 0.031        | 0.009          |
+
+At 0.30 the sentence model recalls 5 of these 13. Counted as irrelevant, its precision there is 0.78 with 5 wrongly recalled, not 1.00. Counted as relevant, its recall is 0.62.
 
 ## 2. Related: could this message replace this memory?
 
 Each of the 20 messages changes one stored memory. That memory should reach the extractor; every other memory that is sent along leaves the browser for no reason.
 
-**Rule:** the highest cut-off on the same grid that still offers the replaced memory for at least 90% of the messages.
+**Rule:** the highest cut-off on the same grid that offers the replaced memory for at least 90% of the messages, and still does when any one message is left out.
 
 | Cut-off | Word hashing: replaced memory offered | other memories sent per message | Sentence model: replaced memory offered | other memories sent per message |
 | ------- | ------------------------------------- | ------------------------------- | --------------------------------------- | ------------------------------- |
@@ -87,65 +108,104 @@ Each of the 20 messages changes one stored memory. That memory should reach the 
 | Embedder       | Rule picks | In the code | Replaced memory offered | Other memories sent per message |
 | -------------- | ---------- | ----------- | ----------------------- | ------------------------------- |
 | Word hashing   | 0.10       | 0.20        | 0.60                    | 0.20                            |
-| Sentence model | 0.30       | 0.30        | 0.90                    | 0.05                            |
+| Sentence model | 0.25       | 0.25        | 0.95                    | 0.30                            |
+
+**How firm is this?** With each message left out in turn, the rule picks 0.25 in 18 of 20, 0.30 in 2 of 20 for the sentence model.
+
+Replaced memories the sentence model does not offer at 0.25:
+
+- 0.117: "These days I write everything in Rust." and "Prefers Python over JavaScript"
+
+A memory that is not offered can still be replaced: the engine also replaces by slot, so a new city replaces the old one whatever the score. What is lost is the chance for the extracting model to say so itself.
 
 ## 3. Duplicates: is this the same statement again?
 
 Pairs of statements as the extractor writes them. Merging two that mean the same avoids a duplicate memory. Merging two that differ silently loses one, which is the worse mistake.
 
-**Rule:** the lowest cut-off on a 0.01 grid at which no "different" pair would be merged, plus a margin of 0.02. Opposites are not part of the rule: the engine never merges a statement with its denial, whatever the score. The reordered pair is not part of it either, and is discussed below.
+**Rule:** the lowest cut-off on a 0.01 grid at which no "different" pair would be merged, plus a margin of 0.02; if no cut-off is safe, the strictest one. The "different" pairs include the hard cases on purpose: statements that differ only in a number, a day or a time, in the order of the same words, or by a prefix that denies. Denials written with "not", "no" or "never" are not part of the rule, because the engine looks for those words and keeps such a pair apart whatever it scores.
 
-| Statement                                 | Statement                                 | Label                   | Word hashing | Sentence model |
-| ----------------------------------------- | ----------------------------------------- | ----------------------- | ------------ | -------------- |
-| Prefers Python over JavaScript            | Prefers JavaScript over Python            | same words, other order | 1.000        | 0.979          |
-| Has two children                          | Has two kids                              | same meaning            | 0.444        | 0.953          |
-| Lives in Lisbon                           | Lives in Lisbon, Portugal                 | same meaning            | 0.801        | 0.951          |
-| Is vegetarian                             | Is not vegetarian                         | opposite                | 0.809        | 0.915          |
-| Is afraid of public speaking              | Has a fear of speaking in public          | same meaning            | 0.735        | 0.909          |
-| Goes running three times a week           | Runs three times per week                 | same meaning            | 0.657        | 0.897          |
-| Has a golden retriever named Max          | Owns a golden retriever called Max        | same meaning            | 0.726        | 0.877          |
-| Has a younger sister who lives in Toronto | Has an older brother who lives in Toronto | different               | 0.563        | 0.866          |
-| Is learning Spanish                       | Is studying Spanish                       | same meaning            | 0.529        | 0.854          |
-| Is married to Sara                        | Sara is their wife                        | same meaning            | 0.508        | 0.847          |
-| Plays the guitar in a band                | Is the guitarist in a band                | same meaning            | 0.493        | 0.832          |
-| Is saving money to buy a house            | Is saving up for a house                  | same meaning            | 0.596        | 0.830          |
-| Lives in Lisbon                           | Is based in Lisbon                        | same meaning            | 0.583        | 0.828          |
-| Has siblings                              | Has no siblings                           | opposite                | 0.787        | 0.828          |
-| Enjoys science fiction novels             | Enjoys science fiction films              | different               | 0.756        | 0.814          |
-| Is vegetarian                             | Follows a vegetarian diet                 | same meaning            | 0.629        | 0.808          |
-| Lives in Lisbon                           | Was born in Lisbon                        | different               | 0.496        | 0.807          |
-| Likes coffee                              | Does not like coffee                      | opposite                | 0.855        | 0.797          |
-| Is training for a marathon in April       | Ran a marathon last April                 | different               | 0.627        | 0.785          |
-| Is married to Sara                        | Is the sister of Sara                     | different               | 0.476        | 0.781          |
-| Enjoys science fiction novels             | Likes reading sci-fi books                | same meaning            | 0.000        | 0.778          |
-| Is allergic to peanuts                    | Has a peanut allergy                      | same meaning            | 0.619        | 0.748          |
-| Often works night shifts                  | Frequently works at night                 | same meaning            | 0.510        | 0.740          |
-| Is learning Spanish                       | Is learning Portuguese                    | different               | 0.395        | 0.711          |
-| Works as a physician                      | Works as a nurse                          | different               | 0.456        | 0.708          |
-| Plays the guitar in a band                | Plays the drums in a band                 | different               | 0.652        | 0.698          |
-| Works as a physician                      | Is a doctor                               | same meaning            | 0.000        | 0.695          |
-| Is saving money to buy a house            | Is saving money to buy a car              | different               | 0.739        | 0.692          |
-| Goes running three times a week           | Goes swimming three times a week          | different               | 0.789        | 0.662          |
-| Has a golden retriever named Max          | Has a brother named Max                   | different               | 0.474        | 0.639          |
-| Has two children                          | Has two cats                              | different               | 0.444        | 0.508          |
-| Is allergic to peanuts                    | Is allergic to shellfish                  | different               | 0.507        | 0.478          |
-| Lives in Lisbon                           | Lives in Berlin                           | different               | 0.485        | 0.449          |
+| Statement                                 | Statement                                 | Label                              | Word hashing | Sentence model |
+| ----------------------------------------- | ----------------------------------------- | ---------------------------------- | ------------ | -------------- |
+| Prefers Python over JavaScript            | Prefers JavaScript over Python            | different: same words, other order | 1.000        | 0.979          |
+| Has two children                          | Has two kids                              | same meaning                       | 0.444        | 0.953          |
+| Lives in Lisbon                           | Lives in Lisbon, Portugal                 | same meaning                       | 0.801        | 0.951          |
+| Has a flight at 9am                       | Has a flight at 9pm                       | different: a time                  | 0.606        | 0.951          |
+| Has a meeting on Monday                   | Has a meeting on Tuesday                  | different: a day                   | 0.523        | 0.943          |
+| Prefers tea in the morning                | Prefers tea in the evening                | different: a time                  | 0.651        | 0.931          |
+| Is vegetarian                             | Is not vegetarian                         | denied with "not"                  | 0.809        | 0.915          |
+| Is afraid of public speaking              | Has a fear of speaking in public          | same meaning                       | 0.735        | 0.909          |
+| Goes running three times a week           | Goes running four times a week            | different: a count                 | 0.783        | 0.902          |
+| Goes running three times a week           | Runs three times per week                 | same meaning                       | 0.657        | 0.897          |
+| Is comfortable with public speaking       | Is uncomfortable with public speaking     | different: a prefix that denies    | 0.792        | 0.896          |
+| Has a golden retriever named Max          | Owns a golden retriever called Max        | same meaning                       | 0.726        | 0.877          |
+| Was born in 1990                          | Was born in 1991                          | different: a year                  | 0.645        | 0.870          |
+| Has a younger sister who lives in Toronto | Has an older brother who lives in Toronto | different                          | 0.563        | 0.866          |
+| Is learning Spanish                       | Is studying Spanish                       | same meaning                       | 0.529        | 0.854          |
+| Is married to Sara                        | Sara is their wife                        | same meaning                       | 0.508        | 0.847          |
+| Plays the guitar in a band                | Is the guitarist in a band                | same meaning                       | 0.493        | 0.832          |
+| Is saving money to buy a house            | Is saving up for a house                  | same meaning                       | 0.596        | 0.830          |
+| Lives in Lisbon                           | Is based in Lisbon                        | same meaning                       | 0.583        | 0.828          |
+| Has siblings                              | Has no siblings                           | denied with "not"                  | 0.787        | 0.828          |
+| Likes spicy food                          | Dislikes spicy food                       | different: a prefix that denies    | 0.716        | 0.815          |
+| Enjoys science fiction novels             | Enjoys science fiction films              | different                          | 0.756        | 0.814          |
+| Has two children                          | Has three children                        | different: a count                 | 0.543        | 0.810          |
+| Is vegetarian                             | Follows a vegetarian diet                 | same meaning                       | 0.629        | 0.808          |
+| Lives in Lisbon                           | Was born in Lisbon                        | different                          | 0.496        | 0.807          |
+| Likes coffee                              | Does not like coffee                      | denied with "not"                  | 0.855        | 0.797          |
+| Is training for a marathon in April       | Ran a marathon last April                 | different                          | 0.627        | 0.785          |
+| Is married to Sara                        | Is the sister of Sara                     | different                          | 0.476        | 0.781          |
+| Enjoys science fiction novels             | Likes reading sci-fi books                | same meaning                       | 0.000        | 0.778          |
+| Is happy with the new job                 | Is unhappy with the new job               | different: a prefix that denies    | 0.649        | 0.778          |
+| Is allergic to peanuts                    | Has a peanut allergy                      | same meaning                       | 0.619        | 0.748          |
+| Often works night shifts                  | Frequently works at night                 | same meaning                       | 0.510        | 0.740          |
+| Is learning Spanish                       | Is learning Portuguese                    | different                          | 0.395        | 0.711          |
+| Works as a physician                      | Works as a nurse                          | different                          | 0.456        | 0.708          |
+| Plays the guitar in a band                | Plays the drums in a band                 | different                          | 0.652        | 0.698          |
+| Works as a physician                      | Is a doctor                               | same meaning                       | 0.000        | 0.695          |
+| Is saving money to buy a house            | Is saving money to buy a car              | different                          | 0.739        | 0.692          |
+| Goes running three times a week           | Goes swimming three times a week          | different                          | 0.789        | 0.662          |
+| Has a golden retriever named Max          | Has a brother named Max                   | different                          | 0.474        | 0.639          |
+| Has two children                          | Has two cats                              | different                          | 0.444        | 0.508          |
+| Is allergic to peanuts                    | Is allergic to shellfish                  | different                          | 0.507        | 0.478          |
+| Lives in Lisbon                           | Lives in Berlin                           | different                          | 0.485        | 0.449          |
 
 | Embedder       | Rule picks | In the code | Same meaning, merged | Different, merged |
 | -------------- | ---------- | ----------- | -------------------- | ----------------- |
-| Word hashing   | 0.82       | 0.92        | 0 of 15              | 0 of 14           |
-| Sentence model | 0.89       | 0.89        | 4 of 15              | 0 of 14           |
+| Word hashing   | 0.99       | 0.92        | 0 of 15              | 1 of 24           |
+| Sentence model | 0.99       | 0.99        | 0 of 15              | 0 of 24           |
 
 ### What this shows
 
-- **Similarity alone cannot tell a repeated fact from a different fact about the same thing.** For the sentence model the two groups overlap almost completely: paraphrases score between 0.695 and 0.953, different statements between 0.449 and 0.866. The cut-off is therefore set for safety, and catches only near-verbatim repeats.
-- **A statement and its denial look alike** (0.797, 0.915, 0.828 for the sentence model). This is why the engine checks polarity separately instead of trusting the score.
-- **Word order is nearly invisible to both embedders.** "Prefers Python over JavaScript" and "Prefers JavaScript over Python" score 1.000 (word hashing) and 0.979 (sentence model), above every cut-off that would merge anything. Both embedders would merge them. This is a known limit, not something a cut-off can fix.
-- Deciding whether two statements say the same thing needs a model trained for that question. That is planned as part of the trained-models stage; until then a duplicate that is missed costs one extra line in the memory list, which the user can see and delete.
+- **With the sentence model, similarity cannot tell a repeated fact from a different fact about the same thing.** Paraphrases score between 0.695 and 0.953, different statements between 0.449 and 0.979. The two ranges overlap almost completely.
+- **The highest-scoring different pairs differ in the detail that matters.** "Prefers Python over JavaScript" and "Prefers JavaScript over Python" score 0.979; "Has a flight at 9am" and "Has a flight at 9pm" score 0.951; "Has a meeting on Monday" and "Has a meeting on Tuesday" score 0.943; "Prefers tea in the morning" and "Prefers tea in the evening" score 0.931. A sentence model places sentences by topic and wording, and a changed day, time or count barely moves them.
+- **So the rule lands on 0.99 for the model, the strictest value.** At that cut-off none of the 15 paraphrases is merged. In effect the model is not used to merge statements: only a statement that is word for word the same counts as a repeat. A repeated fact in other words stays as a second line in the memory list, which the user can see and delete. A wrongly merged one would have been lost without a trace.
+- **How firm is this?** With each pair left out in turn, the rule picks 0.99 in 38 of 39, 0.98 in 1 of 39. The choice does not rest on one pair.
+- **Word hashing has the same blind spot for word order** and scores the reordered pair 1.000. Its hand-set cut-off of 0.92 merges 1 of the 24 different pairs here.
+- **A statement and its denial look alike** to the model (0.797, 0.915, 0.828 for the three "not" pairs). The engine keeps those apart by looking for the words. It does not recognise a denial made with a prefix, such as "uncomfortable", which is why those pairs are in the "different" group above.
+- Deciding whether two statements say the same thing needs a model trained for that question. That is planned as part of the trained-models stage.
+
+## 4. Other languages
+
+The model was trained on English. Below are six memories and four messages that have nothing to do with any of them, translated into six languages by the project's author. Every pair is unrelated and should fall below the recall cut-off of 0.30. The messages are scored twice: against the memories in the same language, and against the memories in English, which is how the app is meant to store them. The last column is the opposite test: a question about where the user lives, asked in that language, against the English memory "Lives in Lisbon". That one should score high.
+
+| Language   | Same language: unrelated pairs at or above 0.30 | median | Against English memories: unrelated pairs at or above 0.30 | Word hashing, same language: at or above 0.20 | Question about the city, against the English memory |
+| ---------- | ----------------------------------------------- | ------ | ---------------------------------------------------------- | --------------------------------------------- | --------------------------------------------------- |
+| English    | 0 of 24                                         | 0.068  | 0 of 24                                                    | 0 of 24                                       | 0.366                                               |
+| German     | 10 of 24                                        | 0.280  | 0 of 24                                                    | 1 of 24                                       | 0.239                                               |
+| French     | 16 of 24                                        | 0.347  | 0 of 24                                                    | 2 of 24                                       | 0.235                                               |
+| Portuguese | 16 of 24                                        | 0.330  | 0 of 24                                                    | 1 of 24                                       | 0.339                                               |
+| Russian    | 24 of 24                                        | 0.524  | 0 of 24                                                    | 0 of 24                                       | 0.044                                               |
+| Arabic     | 24 of 24                                        | 0.642  | 0 of 24                                                    | 0 of 24                                       | 0.134                                               |
+| Japanese   | 24 of 24                                        | 0.506  | 0 of 24                                                    | 0 of 24                                       | 0.063                                               |
+
+- **Within another language the recall gate fails open.** 114 of the 144 unrelated pairs in the six other languages pass it, and in Russian, Arabic, Japanese every single one does. Text the model cannot read turns into much the same vector whatever it says.
+- **Against English memories it fails closed.** None of the 144 unrelated pairs pass when the memories are in English. The price is in the other direction: the question about the city reaches the cut-off in only 1 of the 6 other languages, so a message in another language mostly recalls nothing.
+- **Word hashing is not affected in the same way.** It compares the characters that are there, in any script, and lets through 4 of the same 144 pairs.
+- **What follows for the app.** The model may only be used for text it can read, stored statements should be in English, and for anything else matching words is the better tool.
 
 ## Values in the code
 
 | Embedder                                    | Recall | Related | Duplicate | How set                                                                                                                              |
 | ------------------------------------------- | ------ | ------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Sentence model (`all-MiniLM-L6-v2-q8-mean`) | 0.30   | 0.30    | 0.89      | By the three rules above. A test fails if the code and the rules disagree.                                                           |
+| Sentence model (`all-MiniLM-L6-v2-q8-mean`) | 0.30   | 0.25    | 0.99      | By the three rules above, for English text. A test fails if the code and the rules disagree.                                         |
 | Word hashing (`hash-384-v1`)                | 0.20   | 0.20    | 0.92      | By hand, before this set existed. Kept as they are: this set was written to defeat word matching, so fitting to it would say little. |

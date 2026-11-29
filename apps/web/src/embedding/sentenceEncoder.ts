@@ -35,7 +35,9 @@ export function createEncoder(parts: EncoderParts): SentenceEncoder {
     embed(texts) {
       const result = queue.then(async () => {
         const vectors: number[][] = [];
-        // One text per run, never a padded batch: a text's vector must not depend on what it was sent with.
+        // One text per run, never a padded batch. With this quantised model a padded run does not give
+        // the same numbers as an unpadded one, so batching would make a text's vector depend on what it
+        // was sent with, under the same embedder id.
         for (const text of texts) vectors.push(await encodeOne(text));
         return vectors;
       });

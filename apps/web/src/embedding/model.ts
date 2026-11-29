@@ -10,10 +10,16 @@ import type { SimilarityCalibration } from '@privatmemo/core';
  */
 export const SENTENCE_MODEL = {
   name: 'all-MiniLM-L6-v2',
-  /** Stored with every vector. It names the weights, the quantisation and the pooling, since changing any of them changes the vectors. */
+  /**
+   * Stored with every vector. It names the weights, the quantisation and the pooling, since changing
+   * any of them changes the vectors. All vectors come from the WebAssembly runtime, one text per run.
+   */
   embedderId: 'all-MiniLM-L6-v2-q8-mean',
   dim: 384,
-  /** The sequence length the model was trained with. Longer texts are cut to it. */
+  /**
+   * The model's own limit: longer texts are cut to this many tokens. It was trained on sequences
+   * of up to 128, so very long texts are outside what it has seen; memories and messages here are short.
+   */
   maxTokens: 256,
   files: {
     model: 'onnx/model_quantized.onnx',
@@ -26,9 +32,17 @@ export const SENTENCE_MODEL = {
  * Cut-offs for this model. Each value is what the rule in `calibration/analysis.ts` picks on
  * the sentences in `calibration/pairs.json`; `calibration/REPORT.md` has the numbers, and a
  * test fails if these values and that rule ever disagree.
+ *
+ * They hold for English text only. The model is an English model: text in another language,
+ * and above all in another script, turns into much the same vector whatever it says, so
+ * unrelated memories would pass. The report measures this. Whatever uses this model has to
+ * keep it to text it can read.
+ *
+ * `duplicate` is at the strictest value on purpose: the model scores "meeting on Monday" and
+ * "meeting on Tuesday" at 0.94, so it is not trusted to say that two statements are the same.
  */
 export const SENTENCE_CALIBRATION: SimilarityCalibration = {
   minRelevance: 0.3,
-  duplicate: 0.89,
-  related: 0.3,
+  duplicate: 0.99,
+  related: 0.25,
 };

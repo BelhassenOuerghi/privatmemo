@@ -29,6 +29,11 @@ export function grid(from: number, to: number, step: number): number[] {
 
 export const RELEVANCE_GRID = grid(0.1, 0.6, 0.05);
 export const DUPLICATE_GRID = grid(0.8, 0.99, 0.01);
+/**
+ * F1 values this close to the best count as equally good. The labelled set is far too small
+ * to tell them apart, so the choice among them is made by preference, not by the last digit.
+ */
+export const F1_TOLERANCE = 0.02;
 /** Added to the duplicate cut-off, because merging two different statements silently loses one of them. */
 export const DUPLICATE_MARGIN = 0.02;
 /** The share of replaced memories that must still reach the extractor. */
@@ -53,26 +58,32 @@ export function quality(pairs: readonly Scored[], threshold: number): Quality {
 }
 
 /**
- * Recall gate: the cut-off with the best F1. Of equally good ones the highest wins,
- * because an irrelevant memory in the prompt costs more than a missing one.
+ * Recall gate: of the cut-offs whose F1 is within `F1_TOLERANCE` of the best, the highest.
+ * Highest, because an irrelevant memory in the prompt costs more than a missing one: it is
+ * sent to a model provider for nothing, and it can mislead the reply.
  */
 export function chooseMinRelevance(pairs: readonly Scored[], candidates = RELEVANCE_GRID): number {
-  let best = quality(pairs, candidates[0] as number);
-  for (const threshold of candidates) {
-    const current = quality(pairs, threshold);
-    if (current.f1 >= best.f1) best = current;
-  }
-  return best.threshold;
+  const scored = candidates.map((threshold) => quality(pairs, threshold));
+  const best = Math.max(...scored.map((candidate) => candidate.f1));
+  const good = scored.filter((candidate) => best - candidate.f1 <= F1_TOLERANCE);
+  return Math.max(...good.map((candidate) => candidate.threshold));
 }
 
 /**
- * Related memories: the highest cut-off that still offers the extractor the memory a message
- * replaces in at least 90% of cases. Highest, because every memory offered leaves the browser.
+ * Related memories: the highest cut-off that offers the extractor the memory a message
+ * replaces in at least 90% of cases, and still does when any one case is left out. Highest,
+ * because every memory offered leaves the browser. The second condition keeps the choice from
+ * resting on a single example that happens to sit just above the line.
  */
 export function chooseRelated(pairs: readonly Scored[], candidates = RELEVANCE_GRID): number {
-  const reaching = candidates.filter(
-    (threshold) => quality(pairs, threshold).recall >= RELATED_RECALL_TARGET,
-  );
+  const targets = pairs.filter((pair) => pair.positive);
+  const reaches = (threshold: number) => {
+    const found = targets.filter((pair) => pair.score >= threshold).length;
+    if (found / Math.max(1, targets.length) < RELATED_RECALL_TARGET) return false;
+    // Leaving out a case that was found is the least favourable way to leave one out.
+    return targets.length < 2 || (found - 1) / (targets.length - 1) >= RELATED_RECALL_TARGET;
+  };
+  const reaching = candidates.filter(reaches);
   return reaching.length > 0 ? Math.max(...reaching) : Math.min(...candidates);
 }
 
@@ -84,6 +95,24 @@ export function chooseDuplicate(pairs: readonly Scored[], candidates = DUPLICATE
   const top = Math.max(...candidates);
   const safe = candidates.filter((threshold) => quality(pairs, threshold).falsePositives === 0);
   return safe.length > 0 ? Math.min(top, round2(Math.min(...safe) + DUPLICATE_MARGIN)) : top;
+}
+
+/**
+ * How much a choice depends on single examples: the rule is run again with each group left
+ * out in turn (a group is everything that belongs to one message), and the choices are counted.
+ */
+export function leaveOneOut<T extends Scored>(
+  pairs: readonly T[],
+  groupOf: (pair: T) => string,
+  choose: (pairs: readonly Scored[]) => number,
+): Map<number, number> {
+  const groups = [...new Set(pairs.map(groupOf))];
+  const picks = new Map<number, number>();
+  for (const left of groups) {
+    const pick = choose(pairs.filter((pair) => groupOf(pair) !== left));
+    picks.set(pick, (picks.get(pick) ?? 0) + 1);
+  }
+  return new Map([...picks].sort(([a], [b]) => a - b));
 }
 
 export interface Summary {

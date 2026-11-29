@@ -4,15 +4,16 @@ import {
   chooseMinRelevance,
   chooseRelated,
   grid,
+  leaveOneOut,
   quality,
   type Scored,
   summarize,
 } from '../calibration/analysis';
-import { duplicatePairs } from '../calibration/measure';
+import { duplicatePairs, labelled, type MessagePair } from '../calibration/measure';
+
+const pair = (score: number, positive: boolean): Scored => ({ score, positive });
 
 describe('the rules that choose the cut-offs', () => {
-  const pair = (score: number, positive: boolean): Scored => ({ score, positive });
-
   it('builds a grid without floating-point drift', () => {
     expect(grid(0.1, 0.3, 0.05)).toEqual([0.1, 0.15, 0.2, 0.25, 0.3]);
   });
@@ -33,41 +34,115 @@ describe('the rules that choose the cut-offs', () => {
     expect(quality([pair(0.2, true)], 0.5).f1).toBe(0);
   });
 
-  it('recall gate: best F1, and the higher cut-off when two are equally good', () => {
-    // Clean separation between 0.2 and 0.5: every cut-off in between is perfect.
-    const pairs = [pair(0.55, true), pair(0.6, true), pair(0.15, false), pair(0.1, false)];
-    expect(chooseMinRelevance(pairs)).toBe(0.55);
-    // One positive below the noise: it is better to lose it than to let the noise in.
-    expect(chooseMinRelevance([...pairs, pair(0.12, true), pair(0.3, false), pair(0.3, false)])).toBe(0.55);
+  describe('recall gate', () => {
+    it('takes the highest cut-off among those that are as good as the best', () => {
+      // Clean separation between 0.15 and 0.55: every cut-off in between is perfect.
+      const pairs = [pair(0.55, true), pair(0.6, true), pair(0.15, false), pair(0.1, false)];
+      expect(chooseMinRelevance(pairs)).toBe(0.55);
+    });
+
+    it('treats F1 values within the tolerance as equally good, instead of following the last digit', () => {
+      // Fifty relevant pairs well above the noise, and one at 0.27. Dropping that one costs
+      // F1 a hundredth: 0.25 is "better" than 0.30, by an amount this little data cannot support.
+      const pairs = [
+        ...Array.from({ length: 50 }, () => pair(0.5, true)),
+        pair(0.27, true),
+        pair(0.1, false),
+      ];
+      expect(quality(pairs, 0.25).f1).toBeGreaterThan(quality(pairs, 0.3).f1);
+      expect(quality(pairs, 0.25).f1 - quality(pairs, 0.3).f1).toBeLessThan(0.02);
+      expect(chooseMinRelevance(pairs)).toBe(0.5);
+    });
+
+    it('does not climb past a cut-off where F1 really drops', () => {
+      // Half of the relevant pairs sit at 0.32: going above them loses far more than the tolerance.
+      const pairs = [
+        ...Array.from({ length: 5 }, () => pair(0.5, true)),
+        ...Array.from({ length: 5 }, () => pair(0.32, true)),
+        pair(0.1, false),
+      ];
+      expect(chooseMinRelevance(pairs)).toBe(0.3);
+    });
   });
 
-  it('related: the highest cut-off that still reaches nine in ten replaced memories', () => {
-    const targets = [0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.5, 0.45, 0.42, 0.12].map((score) => pair(score, true));
-    // Nine of ten are at 0.42 or above, so 0.40 is the highest grid value that reaches 90%.
-    expect(chooseRelated([...targets, pair(0.3, false)])).toBe(0.4);
-    // If nothing reaches the target, the lowest cut-off is the best that can be done.
-    expect(chooseRelated([pair(0.01, true)])).toBe(0.1);
+  describe('related', () => {
+    it('takes the highest cut-off that still reaches nine in ten replaced memories', () => {
+      const targets = [
+        0.9, 0.8, 0.7, 0.6, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.45, 0.12,
+      ];
+      // 19 of 20 are at 0.45 or above, and 18 of 19 still are when one of them is left out.
+      expect(chooseRelated(targets.map((score) => pair(score, true)))).toBe(0.45);
+    });
+
+    it('does not rest on a single example that sits just above the line', () => {
+      // Exactly 18 of 20 reach 0.30. Leave one of those out and it is 17 of 19, under nine in ten.
+      const targets = [...Array.from({ length: 18 }, () => 0.31), 0.27, 0.12].map((score) =>
+        pair(score, true),
+      );
+      expect(quality(targets, 0.3).recall).toBe(0.9);
+      expect(chooseRelated(targets)).toBe(0.25);
+    });
+
+    it('falls back to the lowest cut-off when nothing reaches the target', () => {
+      expect(chooseRelated([pair(0.01, true)])).toBe(0.1);
+    });
   });
 
-  it('duplicates: just above the most similar pair of different statements, plus the margin', () => {
-    const pairs = [pair(0.97, true), pair(0.85, true), pair(0.866, false), pair(0.5, false)];
-    // 0.87 is the first cut-off that merges no different pair; the margin makes it 0.89.
-    expect(chooseDuplicate(pairs)).toBe(0.89);
-    // Different statements that score as high as anything: no cut-off is safe, so use the strictest.
-    expect(chooseDuplicate([pair(0.995, false), pair(0.9, true)])).toBe(0.99);
+  describe('duplicates', () => {
+    it('sits just above the most similar pair of different statements, plus the margin', () => {
+      const pairs = [pair(0.97, true), pair(0.85, true), pair(0.866, false), pair(0.5, false)];
+      // 0.87 is the first cut-off that merges no different pair; the margin makes it 0.89.
+      expect(chooseDuplicate(pairs)).toBe(0.89);
+    });
+
+    it('uses the strictest cut-off when different statements score as high as anything', () => {
+      expect(chooseDuplicate([pair(0.995, false), pair(0.9, true)])).toBe(0.99);
+      // Close to the top also ends there: the margin never goes past the strictest value.
+      expect(chooseDuplicate([pair(0.972, false), pair(0.95, true)])).toBe(0.99);
+    });
+
+    it('is chosen on same against different; a denial with "not" is left to the engine', () => {
+      const scored = duplicatePairs([
+        { a: 'x', b: 'y', kind: 'same', score: 0.9 },
+        { a: 'x', b: 'y', kind: 'different', score: 0.7 },
+        { a: 'x', b: 'y', kind: 'different', note: 'a day', score: 0.94 },
+        { a: 'x', b: 'y', kind: 'negation', score: 0.95 },
+      ]);
+      expect(scored).toEqual([
+        { score: 0.9, positive: true },
+        { score: 0.7, positive: false },
+        { score: 0.94, positive: false },
+      ]);
+    });
   });
 
-  it('chooses the duplicate cut-off on same against different only', () => {
-    const scored = duplicatePairs([
-      { a: 'x', b: 'y', kind: 'same', score: 0.9 },
-      { a: 'x', b: 'y', kind: 'different', score: 0.7 },
-      { a: 'x', b: 'y', kind: 'negation', score: 0.95 },
-      { a: 'x', b: 'y', kind: 'reordered', score: 0.99 },
-    ]);
-    expect(scored).toEqual([
-      { score: 0.9, positive: true },
-      { score: 0.7, positive: false },
-    ]);
+  it('shows how much a choice depends on single messages', () => {
+    const messagePair = (message: string, score: number, positive: boolean): MessagePair => ({
+      message,
+      memory: 'm',
+      score,
+      positive,
+      ambiguous: false,
+    });
+    // Without message c, the noise at 0.45 is gone and a much lower cut-off becomes as good.
+    const pairs = [
+      messagePair('a', 0.6, true),
+      messagePair('b', 0.6, true),
+      messagePair('c', 0.6, true),
+      messagePair('c', 0.45, false),
+      messagePair('d', 0.6, true),
+    ];
+    const runs = leaveOneOut(pairs, (item) => item.message, chooseMinRelevance);
+    expect([...runs.values()].reduce((sum, n) => sum + n, 0)).toBe(4);
+    expect(runs.get(0.6)).toBe(4);
+  });
+
+  it('leaves pairs that could not be labelled out of every rule', () => {
+    const pairs: MessagePair[] = [
+      { message: 'a', memory: 'm', score: 0.5, positive: true, ambiguous: false },
+      { message: 'a', memory: 'n', score: 0.4, positive: false, ambiguous: true },
+    ];
+    expect(labelled(pairs)).toHaveLength(1);
   });
 
   it('summarises a list of scores', () => {
