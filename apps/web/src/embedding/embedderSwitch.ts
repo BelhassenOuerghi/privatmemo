@@ -7,6 +7,14 @@ export interface RecallState {
   reason?: 'unsupported' | 'data-saver' | 'load-failed' | 'stopped';
 }
 
+/** The sentence model once it is running. */
+export interface LoadedModel extends Embedder {
+  /** Shuts the model down and frees what it holds. */
+  dispose?(): void;
+  /** Settles if the model stops by itself, for example because its worker crashed. */
+  stopped?: Promise<unknown>;
+}
+
 /**
  * Chooses the embedder for each turn. The app starts with word matching, which needs nothing
  * downloaded, and moves to the sentence model once it has loaded. If the model cannot load,
@@ -29,7 +37,7 @@ export interface EmbedderSwitch {
 export function createEmbedderSwitch(
   fallback: Embedder,
   /** Loads the sentence model. Null when it should not be loaded at all, with the reason in `unavailable`. */
-  load: (() => Promise<Embedder>) | null,
+  load: (() => Promise<LoadedModel>) | null,
   options: {
     unavailable?: RecallState['reason'];
     /** Whether the sentence model can read a text. A message it cannot read is matched by words. */
@@ -48,21 +56,34 @@ export function createEmbedderSwitch(
     for (const listener of listeners) listener();
   };
 
-  /** The sentence model, watched: the first failure sends the app back to word matching for good. */
-  const watched = (model: Embedder): Embedder => ({
-    id: model.id,
-    dim: model.dim,
-    calibration: model.calibration,
-    storesVectors: model.storesVectors,
-    async embed(texts) {
-      try {
-        return await model.embed(texts);
-      } catch (error) {
-        if (active.id === model.id) set({ mode: 'word-matching', reason: 'stopped' }, fallback);
-        throw error;
-      }
-    },
-  });
+  /**
+   * Puts a loaded model to use and watches it. The first sign of trouble, a failed request or
+   * the model stopping by itself, sends the app back to word matching for good and shuts the
+   * model down, so nothing is left running that is no longer used.
+   */
+  const use = (model: LoadedModel) => {
+    const giveUp = () => {
+      if (active !== watched) return;
+      set({ mode: 'word-matching', reason: 'stopped' }, fallback);
+      model.dispose?.();
+    };
+    const watched: Embedder = {
+      id: model.id,
+      dim: model.dim,
+      calibration: model.calibration,
+      storesVectors: model.storesVectors,
+      async embed(texts) {
+        try {
+          return await model.embed(texts);
+        } catch (error) {
+          giveUp();
+          throw error;
+        }
+      },
+    };
+    set({ mode: 'meaning' }, watched);
+    void model.stopped?.then(giveUp, giveUp);
+  };
 
   return {
     fallback,
@@ -78,10 +99,11 @@ export function createEmbedderSwitch(
       if (started || !load) return;
       started = true;
       set({ mode: 'loading' }, fallback);
-      load().then(
-        (model) => set({ mode: 'meaning' }, watched(model)),
-        () => set({ mode: 'word-matching', reason: 'load-failed' }, fallback),
-      );
+      // `load` is called inside the chain, so a loader that throws (a browser can refuse to create
+      // a worker) ends the same way as one that rejects, and never reaches the caller.
+      Promise.resolve()
+        .then(load)
+        .then(use, () => set({ mode: 'word-matching', reason: 'load-failed' }, fallback));
     },
   };
 }

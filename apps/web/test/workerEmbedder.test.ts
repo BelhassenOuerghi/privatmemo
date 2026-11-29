@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetchVerified } from '../src/embedding/fetchModel';
 import { SENTENCE_CALIBRATION, SENTENCE_MODEL } from '../src/embedding/model';
 import type { WorkerRequest, WorkerResponse } from '../src/embedding/protocol';
-import { type EmbeddingPort, loadWorkerEmbedder } from '../src/embedding/workerEmbedder';
+import { type EmbeddingPort, loadWorkerEmbedder, TEXTS_PER_REQUEST } from '../src/embedding/workerEmbedder';
 
 const vector = (value: number) => new Array<number>(SENTENCE_MODEL.dim).fill(value);
 
@@ -142,6 +142,77 @@ describe('the embedder that talks to the worker', () => {
     worker.crash('out of memory');
     for (const request of waiting) await expect(request).rejects.toThrow('out of memory');
     expect(worker.closed()).toBe(true);
+  });
+
+  it('sends a large job in several requests, one after the other, each with its own time limit', async () => {
+    const { worker, embedder } = await ready();
+    type EmbedRequest = Extract<WorkerRequest, { type: 'embed' }>;
+    const texts = Array.from({ length: TEXTS_PER_REQUEST * 2 + 6 }, (_, index) => `text ${index}`);
+    const job = embedder.embed(texts);
+
+    // Each request is answered before the next is sent, so one slow job never has more than one limit running.
+    for (const size of [TEXTS_PER_REQUEST, TEXTS_PER_REQUEST, 6]) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      const sent = worker.posted.at(-1) as EmbedRequest;
+      expect(sent.texts).toHaveLength(size);
+      worker.say({
+        type: 'vectors',
+        id: sent.id,
+        vectors: sent.texts.map((_, index) => vector(sent.id * 100 + index)),
+      });
+    }
+    const vectors = await job;
+    expect(vectors).toHaveLength(texts.length);
+    // In the order the texts were given: the first request has id 0, the second 1, the third 2.
+    expect(vectors[0]?.[0]).toBe(0);
+    expect(vectors[TEXTS_PER_REQUEST]?.[0]).toBe(100);
+    expect(vectors[TEXTS_PER_REQUEST * 2]?.[0]).toBe(200);
+    expect(worker.posted.filter((request) => request.type === 'embed')).toHaveLength(3);
+  });
+
+  it('does not shut down a healthy worker later: both time limits are cleared once they are met', async () => {
+    vi.useFakeTimers();
+    const worker = fakePort();
+    const loading = loadWorkerEmbedder(worker.port, { base: BASE, loadTimeoutMs: 1000, embedTimeoutMs: 500 });
+    worker.say({ type: 'ready' });
+    const embedder = await loading;
+    // Long after the time allowed for loading.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(worker.closed()).toBe(false);
+
+    const request = embedder.embed(['a']);
+    worker.say({ type: 'vectors', id: 0, vectors: [vector(1)] });
+    await request;
+    // Long after the time allowed for that request.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(worker.closed()).toBe(false);
+    const again = embedder.embed(['b']);
+    worker.say({ type: 'vectors', id: 1, vectors: [vector(2)] });
+    expect(await again).toHaveLength(1);
+  });
+
+  it('can be shut down, and says when it has stopped', async () => {
+    const { worker, embedder } = await ready();
+    let stopped = false;
+    void embedder.stopped?.then(() => {
+      stopped = true;
+    });
+    embedder.dispose?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(worker.closed()).toBe(true);
+    expect(stopped).toBe(true);
+    await expect(embedder.embed(['a'])).rejects.toThrow('was shut down');
+  });
+
+  it('says it has stopped when the worker crashes while idle', async () => {
+    const { worker, embedder } = await ready();
+    let stopped = false;
+    void embedder.stopped?.then(() => {
+      stopped = true;
+    });
+    worker.crash('out of memory');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(stopped).toBe(true);
   });
 
   it('ignores an answer to a request it no longer knows', async () => {

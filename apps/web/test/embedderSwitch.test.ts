@@ -64,12 +64,25 @@ describe('createEmbedderSwitch', () => {
     expect(embedders.fallback).toBe(lexical);
   });
 
-  it('loads only once, however often it is started', () => {
+  it('loads only once, however often it is started', async () => {
     const pending = deferred();
     const embedders = createEmbedderSwitch(lexical, pending.load);
     embedders.start();
     embedders.start();
+    await settle();
     expect(pending.calls()).toBe(1);
+  });
+
+  it('ends on word matching when the loader throws instead of rejecting', async () => {
+    // A browser can refuse to create a worker by throwing. That must not reach whoever called start().
+    const embedders = createEmbedderSwitch(lexical, () => {
+      throw new Error('SecurityError: the operation is insecure');
+    });
+    expect(() => embedders.start()).not.toThrow();
+    expect(embedders.state()).toEqual({ mode: 'loading' });
+    await settle();
+    expect(embedders.state()).toEqual({ mode: 'word-matching', reason: 'load-failed' });
+    expect(embedders.forMessage('hello')).toBe(lexical);
   });
 
   it('stays on word matching, and says why, when the model cannot be loaded', async () => {
@@ -88,9 +101,10 @@ describe('createEmbedderSwitch', () => {
     expect(embedders.state()).toEqual({ mode: 'word-matching', reason: 'data-saver' });
   });
 
-  it('goes back to word matching for good when the model fails while in use', async () => {
+  it('goes back to word matching for good when the model fails while in use, and shuts the model down', async () => {
     const pending = deferred();
-    const model = fakeModel();
+    let disposed = 0;
+    const model = Object.assign(fakeModel(), { dispose: () => void disposed++ });
     const embedders = createEmbedderSwitch(lexical, pending.load);
     embedders.start();
     pending.resolve(model);
@@ -101,6 +115,29 @@ describe('createEmbedderSwitch', () => {
     model.fail = true;
     // The failing call still fails, so the turn that made it can fall back itself.
     await expect(inUse.embed(['a'])).rejects.toThrow('stopped answering');
+    expect(embedders.state()).toEqual({ mode: 'word-matching', reason: 'stopped' });
+    expect(embedders.forMessage('hello')).toBe(lexical);
+    // Nothing is left running that is no longer used, and it is only shut down once.
+    await inUse.embed(['a']).catch(() => {});
+    expect(disposed).toBe(1);
+  });
+
+  it('notices a model that stops while nothing is being asked of it', async () => {
+    const pending = deferred();
+    let crash: () => void = () => {};
+    const model = Object.assign(fakeModel(), {
+      stopped: new Promise<void>((resolve) => {
+        crash = resolve;
+      }),
+    });
+    const embedders = createEmbedderSwitch(lexical, pending.load);
+    embedders.start();
+    pending.resolve(model);
+    await settle();
+    expect(embedders.state()).toEqual({ mode: 'meaning' });
+
+    crash();
+    await settle();
     expect(embedders.state()).toEqual({ mode: 'word-matching', reason: 'stopped' });
     expect(embedders.forMessage('hello')).toBe(lexical);
   });
@@ -181,12 +218,26 @@ describe('readableByModel', () => {
     }
   });
 
-  it('tolerates a word in another script inside an English sentence', () => {
-    expect(
-      readableByModel('My favourite dish at the Japanese place near my office is called 鮨, I think.'),
-    ).toBe(true);
-    // Half and half is not something the model can read.
-    expect(readableByModel('I live in 東京都渋谷区')).toBe(false);
+  it('tolerates a name or a place in another script inside an English sentence', () => {
+    // Short sentences too: the model sees one unknown word among known ones.
+    for (const text of [
+      'I live in 東京 now.',
+      'My name is Юлия',
+      "My wife's name is 美咲",
+      'I live in Tokyo（東京）',
+    ]) {
+      expect(readableByModel(text), text).toBe(true);
+    }
+  });
+
+  it('refuses a sentence that is mostly in another script, even with an English word in it', () => {
+    for (const text of [
+      '私はTokyoに住んでいます',
+      'Я живу в Tokyo уже пять лет',
+      '東京 大阪 京都 are cities',
+    ]) {
+      expect(readableByModel(text), text).toBe(false);
+    }
   });
 
   it('refuses text with no letters at all', () => {

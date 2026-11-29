@@ -1,4 +1,4 @@
-import type { Embedder } from '@privatmemo/core';
+import type { LoadedModel } from './embedderSwitch';
 import { SENTENCE_CALIBRATION, SENTENCE_MODEL } from './model';
 import type { WorkerRequest, WorkerResponse } from './protocol';
 
@@ -19,6 +19,13 @@ export interface WorkerEmbedderOptions {
   embedTimeoutMs?: number;
 }
 
+/**
+ * Texts are sent in requests of this many. One request has one time limit, so without this a
+ * large job (every stored memory, the first time the model is used) could run into the limit
+ * however healthy the model is.
+ */
+export const TEXTS_PER_REQUEST = 32;
+
 interface Pending {
   count: number;
   resolve(vectors: number[][]): void;
@@ -31,11 +38,18 @@ interface Pending {
  * downloaded, verified and run once; rejects if any of that fails or takes too long, in
  * which case the worker is shut down and the app keeps matching words.
  */
-export function loadWorkerEmbedder(port: EmbeddingPort, options: WorkerEmbedderOptions): Promise<Embedder> {
+export function loadWorkerEmbedder(
+  port: EmbeddingPort,
+  options: WorkerEmbedderOptions,
+): Promise<LoadedModel> {
   const { base, loadTimeoutMs = 180_000, embedTimeoutMs = 30_000 } = options;
   const pending = new Map<number, Pending>();
   let nextId = 0;
   let broken: Error | null = null;
+  let reportStopped: () => void = () => {};
+  const stopped = new Promise<void>((resolve) => {
+    reportStopped = resolve;
+  });
 
   /** Stops everything: a worker that crashed or hung is not asked again. */
   const stop = (error: Error) => {
@@ -47,25 +61,33 @@ export function loadWorkerEmbedder(port: EmbeddingPort, options: WorkerEmbedderO
     }
     pending.clear();
     port.close();
+    reportStopped();
   };
 
-  const embedder: Embedder = {
+  /** One request to the worker, with its own time limit. */
+  const request = (texts: string[]): Promise<number[][]> => {
+    if (broken) return Promise.reject(broken);
+    return new Promise((resolve, reject) => {
+      const id = nextId++;
+      const timer = setTimeout(() => stop(new Error('the sentence model stopped answering')), embedTimeoutMs);
+      pending.set(id, { count: texts.length, resolve, reject, timer });
+      port.post({ type: 'embed', id, texts });
+    });
+  };
+
+  const embedder: LoadedModel = {
     id: SENTENCE_MODEL.embedderId,
     dim: SENTENCE_MODEL.dim,
     calibration: SENTENCE_CALIBRATION,
     storesVectors: true,
-    embed(texts) {
-      if (broken) return Promise.reject(broken);
-      if (texts.length === 0) return Promise.resolve([]);
-      return new Promise((resolve, reject) => {
-        const id = nextId++;
-        const timer = setTimeout(
-          () => stop(new Error('the sentence model stopped answering')),
-          embedTimeoutMs,
-        );
-        pending.set(id, { count: texts.length, resolve, reject, timer });
-        port.post({ type: 'embed', id, texts });
-      });
+    stopped,
+    dispose: () => stop(new Error('the sentence model was shut down')),
+    async embed(texts) {
+      const vectors: number[][] = [];
+      for (let from = 0; from < texts.length; from += TEXTS_PER_REQUEST) {
+        vectors.push(...(await request(texts.slice(from, from + TEXTS_PER_REQUEST))));
+      }
+      return vectors;
     },
   };
 
