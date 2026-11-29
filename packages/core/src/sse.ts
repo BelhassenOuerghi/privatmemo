@@ -56,18 +56,50 @@ export function encodeEvent(event: ChatEvent): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
+const isText = (value: unknown): value is string => typeof value === 'string';
+
+function readUsage(value: unknown): TokenUsage | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { promptTokens, completionTokens } = value as Record<string, unknown>;
+  return typeof promptTokens === 'number' && typeof completionTokens === 'number'
+    ? { promptTokens, completionTokens }
+    : undefined;
+}
+
+/** Parses one event and checks its shape, so callers can use the fields without checking them again. */
 export function decodeEvent(payload: string): ChatEvent | null {
+  let value: unknown;
   try {
-    const value = JSON.parse(payload) as ChatEvent;
-    return typeof value === 'object' && value !== null && typeof value.type === 'string' ? value : null;
+    value = JSON.parse(payload);
   } catch {
     return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const event = value as Record<string, unknown>;
+
+  switch (event.type) {
+    case 'meta':
+      return isText(event.provider) && isText(event.providerLabel) && isText(event.model)
+        ? { type: 'meta', provider: event.provider, providerLabel: event.providerLabel, model: event.model }
+        : null;
+    case 'delta':
+      return isText(event.text) ? { type: 'delta', text: event.text } : null;
+    case 'done': {
+      const usage = readUsage(event.usage);
+      return usage ? { type: 'done', usage } : { type: 'done' };
+    }
+    case 'error':
+      return { type: 'error', message: isText(event.message) ? event.message : 'unknown error' };
+    default:
+      return null;
   }
 }
 
 export interface ProviderChunk {
   text?: string;
   usage?: TokenUsage;
+  /** Set when the provider reported a failure in the middle of a stream. */
+  error?: string;
   finished: boolean;
 }
 
@@ -78,7 +110,12 @@ export function readProviderChunk(payload: string): ProviderChunk {
     const value = JSON.parse(payload) as {
       choices?: { delta?: { content?: unknown } }[];
       usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } | null;
+      error?: { message?: unknown } | string | null;
     };
+    if (value.error) {
+      const detail = typeof value.error === 'string' ? value.error : value.error.message;
+      return { finished: true, error: typeof detail === 'string' ? detail : 'provider error' };
+    }
     const chunk: ProviderChunk = { finished: false };
     const content = value.choices?.[0]?.delta?.content;
     if (typeof content === 'string' && content.length > 0) chunk.text = content;

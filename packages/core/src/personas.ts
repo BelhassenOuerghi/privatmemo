@@ -40,8 +40,9 @@ export function greet(persona: Persona, userName: string): string {
 }
 
 export function createPersona(input: { id: string; name: string; role: string }): Persona {
-  const name = input.name.trim() || 'Companion';
-  const role = input.role.trim() || 'a helpful companion';
+  // Lengths match the export format's limits, so a custom companion can always be exported and re-imported.
+  const name = input.name.trim().slice(0, 60) || 'Companion';
+  const role = input.role.trim().slice(0, 120) || 'a helpful companion';
   return {
     id: input.id,
     name,

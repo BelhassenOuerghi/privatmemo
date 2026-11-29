@@ -51,7 +51,7 @@ export function retrieve(
   }
 
   scored.sort((a, b) => b.score - a.score || b.relevance - a.relevance);
-  return scored.slice(0, k);
+  return scored.slice(0, Math.max(0, Math.floor(k)));
 }
 
 /** Returns copies of the recalled memories with their recall statistics updated. */

@@ -33,5 +33,5 @@ The weights are hand-set. Learning them from data is on the roadmap, and until t
 
 ## Known limits
 
-- The rule-based extractor covers common English first-person phrasings only. It is the fallback and the baseline; the LLM extractor is the main path when a model is available.
+- The rule-based extractor covers common English first-person phrasings only, and it is cautious by design: when a sentence is ambiguous (an idiom, a condition, small talk) it keeps nothing, because a wrong memory is worse than a missing one. Slots such as name, location and employer are only filled from a named value. It is the fallback and the baseline; the LLM extractor is the main path when a model is available.
 - `HashingEmbedder` matches words and spelling, not meaning: "physician" and "doctor" are unrelated to it. A neural sentence embedder that runs in the browser is a separate piece of work.

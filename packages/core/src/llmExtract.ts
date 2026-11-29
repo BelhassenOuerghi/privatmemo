@@ -3,6 +3,13 @@ import { clamp01 } from './scoring';
 import { type ChatMessage, MEMORY_TYPES, type Memory, type MemoryCandidate } from './types';
 
 const MAX_CANDIDATES = 4;
+/** Model output longer than this is cut before parsing, so parsing work is bounded. */
+const MAX_OUTPUT_CHARS = 20_000;
+/** How many opening braces to try as the start of the JSON object. */
+const MAX_PARSE_ATTEMPTS = 40;
+
+/** The only attributes that act as single-valued slots. Anything else a model invents is ignored. */
+const SLOT_ATTRIBUTES = new Set(['name', 'age', 'location', 'occupation', 'employer']);
 
 export type KnownMemory = Pick<Memory, 'id' | 'text' | 'type' | 'attribute'>;
 
@@ -39,41 +46,85 @@ export function buildExtractionMessages(message: string, known: readonly KnownMe
 const candidateSchema = z.object({
   text: z.string().trim().min(3).max(200),
   type: z.enum(MEMORY_TYPES),
-  importance: z.coerce.number().catch(0.5),
-  attribute: z.string().trim().min(1).max(60).optional().catch(undefined),
-  replaces: z.string().trim().min(1).optional().catch(undefined),
+  importance: z.unknown().optional(),
+  attribute: z.unknown().optional(),
+  replaces: z.unknown().optional(),
 });
 
+/** A usable number from 0 to 1, or 0.5 when the model sent null, text or nothing. */
+function toImportance(value: unknown): number {
+  const parsed =
+    typeof value === 'number'
+      ? value
+      : typeof value === 'string' && value.trim() !== ''
+        ? Number(value)
+        : Number.NaN;
+  return Number.isFinite(parsed) ? clamp01(parsed) : 0.5;
+}
+
+/** Index of the brace that closes the object opened at `start`, or -1. Braces inside strings are ignored. */
+function closingBrace(text: string, start: number): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < text.length; i++) {
+    const char = text.charAt(i);
+    if (inString) {
+      if (char === '\\') i++;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === '{') depth++;
+    else if (char === '}' && --depth === 0) return i;
+  }
+  return -1;
+}
+
 /**
- * Parses a model's answer into candidates. Models wrap JSON in prose or code
- * fences often enough that this looks for the outermost object instead of
- * trusting the whole string, and drops any item that does not validate
- * instead of failing the lot.
+ * Finds the first JSON object in the text that has a `memories` array.
+ * Models often wrap JSON in prose or code fences, and the prose may contain
+ * braces of its own, so each opening brace is tried in turn.
+ */
+function findMemories(raw: string): unknown[] | null {
+  const text = raw.slice(0, MAX_OUTPUT_CHARS);
+  let attempts = 0;
+  for (
+    let start = text.indexOf('{');
+    start !== -1 && attempts < MAX_PARSE_ATTEMPTS;
+    start = text.indexOf('{', start + 1)
+  ) {
+    attempts++;
+    const end = closingBrace(text, start);
+    if (end === -1) continue;
+    try {
+      const value = JSON.parse(text.slice(start, end + 1)) as { memories?: unknown } | null;
+      if (value && Array.isArray(value.memories)) return value.memories;
+    } catch {
+      // Not JSON from this brace; try the next one.
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses a model's answer into candidates. Anything that does not validate is
+ * dropped item by item instead of failing the lot, and references to memories
+ * or attributes the model was not offered are ignored.
  */
 export function parseExtraction(raw: string, knownIds: ReadonlySet<string>): MemoryCandidate[] {
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start === -1 || end <= start) return [];
-
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw.slice(start, end + 1));
-  } catch {
-    return [];
-  }
-
-  const items = (parsed as { memories?: unknown }).memories;
-  if (!Array.isArray(items)) return [];
+  const items = findMemories(raw);
+  if (!items) return [];
 
   const out: MemoryCandidate[] = [];
   for (const item of items) {
     const result = candidateSchema.safeParse(item);
     if (!result.success) continue;
     const { text, type, importance, attribute, replaces } = result.data;
-    const cand: MemoryCandidate = { text, type, importance: clamp01(importance) };
-    if (attribute) cand.attribute = attribute.toLowerCase();
+    const cand: MemoryCandidate = { text, type, importance: toImportance(importance) };
+
+    const slot = typeof attribute === 'string' ? attribute.trim().toLowerCase() : '';
+    if (SLOT_ATTRIBUTES.has(slot)) cand.attribute = slot;
     // Only accept ids the model was actually shown; anything else is a hallucinated reference.
-    if (replaces && knownIds.has(replaces)) cand.replaces = replaces;
+    if (typeof replaces === 'string' && knownIds.has(replaces.trim())) cand.replaces = replaces.trim();
+
     out.push(cand);
     if (out.length === MAX_CANDIDATES) break;
   }

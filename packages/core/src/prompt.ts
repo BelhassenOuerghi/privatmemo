@@ -56,7 +56,8 @@ export function buildPrompt(input: PromptInput): BuiltPrompt {
           'Use a memory only when it helps with the current message, and never invent one.',
         ].join('\n');
 
-  const recent = history.slice(-maxHistory);
+  // `slice(-0)` would return everything, so zero is handled explicitly.
+  const recent = maxHistory > 0 ? history.slice(-maxHistory) : [];
   const messages: ChatMessage[] = [
     { role: 'system', content: `${personaPart}\n\n${memoryPart}` },
     ...recent,
