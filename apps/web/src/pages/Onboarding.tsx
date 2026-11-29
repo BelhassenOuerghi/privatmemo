@@ -53,7 +53,7 @@ export function Onboarding({ onStart }: { onStart: (name: string, companion: Per
 
         <h2 style={{ marginTop: 40, fontSize: 24, fontWeight: 600 }}>Who would you like to talk to first?</h2>
         <p className="muted" style={{ marginTop: 8 }}>
-          You can add more later. They all share one memory of you.
+          They all share one memory of you.
         </p>
 
         <div className="choice-grid">

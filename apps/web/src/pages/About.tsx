@@ -53,7 +53,9 @@ export function About() {
             <span style={{ fontWeight: 500 }}>Each message you send</span>
             <span>
               To a model provider, together with the few memories chosen for it and the recent turns, to write
-              the reply. The Inspector lists exactly what was sent. This project stores none of it.
+              the reply. A message that looks worth remembering is then sent once more, with any closely
+              related memories, so the model can extract what to remember. The Inspector lists both for every
+              reply. This project stores none of it.
             </span>
           </div>
           <div style={{ gridTemplateColumns: '1.4fr 2.6fr' }}>

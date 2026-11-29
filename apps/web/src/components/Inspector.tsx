@@ -94,9 +94,9 @@ export function Inspector({
           ))}
 
           <h3>Sent to the model</h3>
-          {!inspection.sent && (
+          {inspection.delivery === 'not-sent' && (
             <p className="note">
-              Nothing was sent. No model was available, so the reply was scripted on this device.
+              Nothing was sent: the server could not be reached, so the reply was scripted on this device.
             </p>
           )}
           {inspection.sent && (
@@ -123,6 +123,24 @@ export function Inspector({
                 <span className="mono muted">{inspection.sent.messageTokens} tokens</span>
               </div>
             </div>
+          )}
+          {inspection.extractionRequest && (
+            <div className="sent-row">
+              <span>
+                {inspection.extractionRequest.knownCount === 0
+                  ? 'Your message again, to extract memories'
+                  : `Your message again, with ${inspection.extractionRequest.knownCount} related ${
+                      inspection.extractionRequest.knownCount === 1 ? 'memory' : 'memories'
+                    }, to extract memories`}
+              </span>
+              <span className="mono muted">{inspection.extractionRequest.tokens} tokens</span>
+            </div>
+          )}
+          {inspection.delivery === 'no-reply' && (
+            <p className="note" style={{ marginTop: 10 }}>
+              This was sent to the PrivatMemo server, but no model answered, so the reply was scripted on this
+              device.
+            </p>
           )}
 
           <h3>Trace</h3>

@@ -6,6 +6,10 @@
 import { z } from 'zod';
 import { MEMORY_TYPES, type Memory, type Persona } from './types';
 
+// zod can compile validators with `new Function`, which a strict Content-Security-Policy forbids.
+// The app is served with one, so validation always uses the plain interpreter.
+z.config({ jitless: true });
+
 export const EXPORT_FORMAT = 'privatmemo-export';
 export const EXPORT_VERSION = 1;
 

@@ -13,7 +13,8 @@ function summary(message: StoredMessage): string {
     trace.provider === 'scripted'
       ? 'no model call'
       : `${trace.promptTokens} / ${trace.completionTokens} tokens`;
-  return `${tokens} · ${(trace.latencyMs / 1000).toFixed(2)} s · ${trace.providerLabel}`;
+  const cutOff = trace.truncated ? ' · reply cut off' : '';
+  return `${tokens} · ${(trace.latencyMs / 1000).toFixed(2)} s · ${trace.providerLabel}${cutOff}`;
 }
 
 export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
@@ -115,12 +116,14 @@ export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
                 <div className="bubble">{pending.userText}</div>
               </div>
               <div className="bubble-row">
-                <div className="bubble" aria-live="polite">
-                  {pending.text || `${companion.name} is thinking…`}
-                </div>
+                <div className="bubble">{pending.text || `${companion.name} is thinking…`}</div>
               </div>
             </>
           )}
+          {/* Announces each finished reply to screen readers, including scripted ones that never stream. */}
+          <div className="sr-only" aria-live="polite">
+            {replies.at(-1)?.text ?? ''}
+          </div>
           <div ref={endRef} />
 
           <form className={`composer${tourStep === 1 ? ' is-highlighted' : ''}`} onSubmit={submit}>
@@ -152,7 +155,8 @@ export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
             </button>
           )}
           <p className="composer-note">
-            Standard mode: only what the Inspector lists under "Sent to the model" leaves this browser.
+            Standard mode: everything that leaves this browser for a reply is listed in the Inspector under
+            "Sent to the model".
           </p>
         </div>
 

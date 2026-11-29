@@ -62,9 +62,12 @@ export function Usage() {
           </small>
         </div>
         <div className="card stat">
-          <span className="muted">Tokens today</span>
+          <span className="muted">Chat tokens today</span>
           <strong>{tokensToday.toLocaleString('en-US')}</strong>
-          <small>Sent to and received from model providers. Cost to you and to this project: nothing.</small>
+          <small>
+            Prompt and reply tokens for chat replies. Counts marked est. are this app's estimate, and
+            memory-extraction requests are not included.
+          </small>
         </div>
       </div>
 

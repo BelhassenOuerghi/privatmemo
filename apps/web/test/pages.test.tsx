@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
 import type { ApiClient } from '../src/lib/api';
 import { Landing } from '../src/pages/Landing';
-import { AppProvider, type Services } from '../src/state';
+import { AppContext, type AppContextValue, AppProvider, type Services } from '../src/state';
 import { type AppData, InMemoryStore, type StoredMessage } from '../src/storage/store';
 
 const api: ApiClient = {
@@ -140,7 +140,7 @@ describe('App', () => {
     expect(html).toContain('Memory Inspector');
     expect(html).toContain('Replaces &quot;Lives in Lisbon&quot;');
     expect(html).toContain('Works best in the morning');
-    expect(html).toContain('Nothing was sent.');
+    expect(html).toContain('Nothing was sent: the server could not be reached');
     expect(html).toContain('Remembers 1 thing about you');
   });
 
@@ -162,5 +162,83 @@ describe('App', () => {
     const html = render('/app/about');
     expect(html).toContain('What leaves this browser');
     expect(html).toContain('none have been measured yet');
+  });
+});
+
+describe('what the Inspector says was sent', () => {
+  const withInspection = (change: Partial<NonNullable<StoredMessage['inspection']>>): AppData => ({
+    ...data,
+    messages: messages.map((message) =>
+      message.inspection ? { ...message, inspection: { ...message.inspection, ...change } } : message,
+    ),
+  });
+  const sent = {
+    personaTokens: 40,
+    memoryTokens: 12,
+    memoryCount: 1,
+    historyTokens: 30,
+    historyCount: 2,
+    messageTokens: 8,
+    totalTokens: 90,
+  };
+
+  it('lists the prompt and the extraction request when a model answered', () => {
+    const html = render(
+      '/app',
+      withInspection({ sent, delivery: 'answered', extractionRequest: { knownCount: 2, tokens: 21 } }),
+    );
+    expect(html).toContain('Companion description');
+    expect(html).toContain('Your message again, with 2 related memories, to extract memories');
+    expect(html).not.toContain('Nothing was sent');
+    expect(html).not.toContain('no model answered');
+  });
+
+  it('says so when the prompt was sent but no model answered', () => {
+    const html = render('/app', withInspection({ sent, delivery: 'no-reply', extractionRequest: null }));
+    expect(html).toContain('Companion description');
+    expect(html).toContain('no model answered');
+    expect(html).not.toContain('Nothing was sent');
+  });
+
+  it('marks a reply that was cut off', () => {
+    const trace = {
+      ...(messages[1]?.inspection?.trace as NonNullable<StoredMessage['inspection']>['trace']),
+      truncated: true,
+    };
+    expect(render('/app', withInspection({ trace }))).toContain('reply cut off');
+  });
+});
+
+describe('honest copy', () => {
+  it('labels the landing illustrations as examples', () => {
+    const html = renderToString(<Landing onStart={() => {}} />);
+    expect(html.match(/Example/g)?.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('does not promise adding companions later, which is not built', () => {
+    const html = render('/start', { profile: null, companions: [], messages: [], memories: [] });
+    expect(html).not.toContain('add more later');
+  });
+
+  it('says that a message can be sent a second time for extraction', () => {
+    expect(render('/app/about')).toContain('sent once more');
+  });
+});
+
+describe('when the browser will not open its storage', () => {
+  it('explains instead of showing a blank page', () => {
+    const value = {
+      data: null,
+      storageFailed: true,
+      retryStorage: () => {},
+      start: async () => {},
+    } as unknown as AppContextValue;
+    const html = renderToString(
+      <AppContext.Provider value={value}>
+        <App initialPath="/start" />
+      </AppContext.Provider>,
+    );
+    expect(html).toContain('would not open PrivatMemo');
+    expect(html).toContain('Try again');
   });
 });

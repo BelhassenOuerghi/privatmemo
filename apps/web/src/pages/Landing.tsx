@@ -77,6 +77,9 @@ export function Landing({ onStart }: { onStart: () => void }) {
             </div>
 
             <div className="preview" aria-hidden="true">
+              <div className="label" style={{ marginBottom: 12, color: '#A3AEC2' }}>
+                Example
+              </div>
               <div className="bubble-row from-user">
                 <div className="bubble">I got the interview at Northwind. It's next Thursday.</div>
               </div>
@@ -138,6 +141,9 @@ export function Landing({ onStart }: { onStart: () => void }) {
             </p>
           </div>
           <div className="vignette" aria-hidden="true">
+            <div className="label" style={{ marginBottom: 6 }}>
+              Example: what a memory list looks like
+            </div>
             <div className="vignette-row">
               <span className="tag">Goal</span>
               <span>Wants to move into machine learning</span>
@@ -163,7 +169,7 @@ export function Landing({ onStart }: { onStart: () => void }) {
 
         <div className="split reverse">
           <div className="vignette" aria-hidden="true">
-            <div className="label">Memories used for this reply</div>
+            <div className="label">Example: memories used for this reply</div>
             <div className="insp-item" style={{ marginTop: 12 }}>
               <strong>Works best in the morning</strong>
               <div className="scores">
