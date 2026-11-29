@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import { deleteDB, openDB } from 'idb';
 import { describe, expect, it } from 'vitest';
 import { IdbStore } from '../src/storage/idbStore';
 import {
@@ -53,9 +54,32 @@ describe.each<[string, () => AppStore]>([
 
     const data = await store.load();
     expect(data.profile).toEqual(profile);
-    expect(data.companions.map((p) => p.id).sort()).toEqual(['ada', 'kenji', 'mira']);
+    expect(data.companions.map((p) => p.id)).toEqual(['ada', 'kenji', 'mira']);
     expect(data.messages.map((m) => m.id)).toEqual(['m1', 'm2']);
     expect(data.memories.map((m) => m.id)).toEqual(['a', 'b']);
+  });
+
+  it('returns one fixed order, whatever order things were written in', async () => {
+    const store = create();
+    await store.clear();
+    const custom = {
+      ...(STARTER_PERSONAS[0] as (typeof STARTER_PERSONAS)[number]),
+      id: 'custom-1',
+      name: 'Aaron',
+      starter: false,
+    };
+    await store.saveCompanion(custom);
+    for (const persona of [...STARTER_PERSONAS].reverse()) await store.saveCompanion(persona);
+    // Same timestamp on purpose: the tie must be broken the same way by both stores.
+    await store.saveMemories([memory('b', 5), memory('a', 5), memory('c', 1)]);
+    await store.saveMessage(message('y', 7));
+    await store.saveMessage(message('x', 7));
+
+    const data = await store.load();
+    // Starters first, then by name: a custom companion called Aaron still comes after them.
+    expect(data.companions.map((p) => p.id)).toEqual(['ada', 'kenji', 'mira', 'custom-1']);
+    expect(data.memories.map((m) => m.id)).toEqual(['c', 'a', 'b']);
+    expect(data.messages.map((m) => m.id)).toEqual(['x', 'y']);
   });
 
   it('updates a memory in place and deletes one', async () => {
@@ -100,5 +124,19 @@ describe.each<[string, () => AppStore]>([
     const first = (await store.load()).memories[0];
     if (first) first.text = 'changed after loading';
     expect((await store.load()).memories[0]?.text).toBe('memory a');
+  });
+});
+
+describe('IdbStore', () => {
+  it('works again after an open that failed', async () => {
+    // A database left behind by a newer version of the app makes the open fail.
+    const name = 'privatmemo-newer-version';
+    const newer = await openDB(name, 99, { upgrade() {} });
+    newer.close();
+    const store = new IdbStore(name);
+    await expect(store.load()).rejects.toThrow();
+
+    await deleteDB(name);
+    expect((await store.load()).profile).toBeNull();
   });
 });

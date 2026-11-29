@@ -1,6 +1,6 @@
 import type { Memory, Persona } from '@privatmemo/core';
 import { type DBSchema, type IDBPDatabase, openDB } from 'idb';
-import type { AppData, AppStore, Profile, StoredMessage } from './store';
+import { type AppData, type AppStore, orderData, type Profile, type StoredMessage } from './store';
 
 interface Schema extends DBSchema {
   profile: { key: string; value: Profile };
@@ -17,16 +17,28 @@ const STORES = ['profile', 'companions', 'messages', 'memories'] as const;
 /** The user's data, kept in the browser's IndexedDB. It never leaves the device through this class. */
 export class IdbStore implements AppStore {
   private db: Promise<IDBPDatabase<Schema>> | null = null;
+  private readonly name: string;
+
+  constructor(name: string = DB_NAME) {
+    this.name = name;
+  }
 
   private open(): Promise<IDBPDatabase<Schema>> {
-    this.db ??= openDB<Schema>(DB_NAME, DB_VERSION, {
-      upgrade(db) {
-        db.createObjectStore('profile');
-        db.createObjectStore('companions', { keyPath: 'id' });
-        db.createObjectStore('messages', { keyPath: 'id' }).createIndex('byCompanion', 'companionId');
-        db.createObjectStore('memories', { keyPath: 'id' });
-      },
-    });
+    if (!this.db) {
+      const opening = openDB<Schema>(this.name, DB_VERSION, {
+        upgrade(db) {
+          db.createObjectStore('profile');
+          db.createObjectStore('companions', { keyPath: 'id' });
+          db.createObjectStore('messages', { keyPath: 'id' }).createIndex('byCompanion', 'companionId');
+          db.createObjectStore('memories', { keyPath: 'id' });
+        },
+      });
+      // A failed open must not be remembered, or the store would stay broken after the cause is gone.
+      opening.catch(() => {
+        if (this.db === opening) this.db = null;
+      });
+      this.db = opening;
+    }
     return this.db;
   }
 
@@ -38,12 +50,7 @@ export class IdbStore implements AppStore {
       db.getAll('messages'),
       db.getAll('memories'),
     ]);
-    return {
-      profile: profile ?? null,
-      companions,
-      messages: messages.sort((a, b) => a.createdAt - b.createdAt),
-      memories: memories.sort((a, b) => a.createdAt - b.createdAt),
-    };
+    return orderData({ profile: profile ?? null, companions, messages, memories });
   }
 
   async saveProfile(profile: Profile): Promise<void> {
