@@ -11,7 +11,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { chooseDuplicate, chooseMinRelevance, chooseRelated, quality } from '../../calibration/analysis';
 import { loadDataset, loadLocalEncoder, modelIsPresent } from '../../calibration/loadModel';
 import { duplicatePairs, labelled, type Measured, measure } from '../../calibration/measure';
-import { SENTENCE_CALIBRATION, SENTENCE_MODEL } from '../../src/embedding/model';
+import { fetchModelFiles } from '../../src/embedding/fetchModel';
+import { PINNED_FILES, SENTENCE_CALIBRATION, SENTENCE_MODEL } from '../../src/embedding/model';
 import type { SentenceEncoder } from '../../src/embedding/sentenceEncoder';
 
 const present = await modelIsPresent();
@@ -48,6 +49,30 @@ describe('the model files', () => {
       expect(bytes.length, file.path).toBe(file.bytes);
       expect(createHash('sha256').update(bytes).digest('hex'), file.path).toBe(file.sha256);
     }
+  });
+});
+
+describe.skipIf(!present)('the download the browser makes', () => {
+  /** Serves the files from disk, the way the app's own origin does. */
+  const fromDisk = async (url: string) => {
+    const path = new URL(url).pathname.replace('/models/', '');
+    return new Response(await readFile(new URL(`../../public/models/${path}`, import.meta.url)));
+  };
+  const base = `https://app.example/models/${SENTENCE_MODEL.name}/`;
+
+  it('accepts the real files: they match the size and checksum the app pins', async () => {
+    const files = await fetchModelFiles(fromDisk, base);
+    expect(files.model.length).toBe(PINNED_FILES.find((file) => file.path.endsWith('.onnx'))?.bytes);
+    expect(files.tokenizer).toHaveProperty('model');
+    expect(files.tokenizerConfig).toHaveProperty('tokenizer_class');
+  });
+
+  it('refuses a model file that was cut short', async () => {
+    const truncated = async (url: string) => {
+      const response = await fromDisk(url);
+      return url.endsWith('.onnx') ? new Response((await response.arrayBuffer()).slice(0, 1000)) : response;
+    };
+    await expect(fetchModelFiles(truncated, base)).rejects.toThrow('expected 22972370 bytes, received 1000');
   });
 });
 

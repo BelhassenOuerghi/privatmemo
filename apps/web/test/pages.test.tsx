@@ -2,6 +2,7 @@ import { HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
+import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
 import type { ApiClient } from '../src/lib/api';
 import { Landing } from '../src/pages/Landing';
 import { AppContext, type AppContextValue, AppProvider, type Services } from '../src/state';
@@ -12,7 +13,11 @@ const api: ApiClient = {
   extract: async () => null,
   health: async () => null,
 };
-const services: Services = { store: new InMemoryStore(), api, embedder: new HashingEmbedder() };
+const services: Services = {
+  store: new InMemoryStore(),
+  api,
+  embedders: createEmbedderSwitch(new HashingEmbedder(), null),
+};
 
 const NOW = Date.now();
 const memories: Memory[] = [
@@ -276,5 +281,30 @@ describe('when the browser will not open its storage', () => {
     );
     expect(html).toContain('would not open PrivatMemo');
     expect(html).toContain('Try again');
+  });
+});
+
+describe('how memories were found is said in words', () => {
+  it('names the method next to the embedder id in the Inspector', () => {
+    expect(render('/app')).toContain('Memories were found by matching words');
+    const byModel = {
+      ...data,
+      messages: messages.map((message) =>
+        message.inspection
+          ? { ...message, inspection: { ...message.inspection, embedder: 'all-MiniLM-L6-v2-q8-mean' } }
+          : message,
+      ),
+    };
+    expect(render('/app', byModel)).toContain('by meaning, with a sentence model that runs in this browser');
+  });
+
+  it('explains the current recall mode on the "How it works" page', () => {
+    const html = render('/app/about');
+    expect(html).toContain('How memories are found');
+    // These tests run without the model, so the page says so and says why.
+    expect(html).toContain(
+      'Memories are found by matching words. This browser cannot run the sentence model.',
+    );
+    expect(html).toContain('checked against a pinned checksum');
   });
 });

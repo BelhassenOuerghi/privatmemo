@@ -1,4 +1,6 @@
 import { Credit, REPOSITORY_URL } from '../components/Brand';
+import { describeRecall } from '../embedding/describe';
+import { useApp } from '../state';
 
 const STAGES: { name: string; delivers: string; done: boolean }[] = [
   {
@@ -29,6 +31,7 @@ const STAGES: { name: string; delivers: string; done: boolean }[] = [
 
 /** What is built, what is planned, and exactly what leaves the browser. */
 export function About() {
+  const { recall } = useApp();
   return (
     <section className="page">
       <div className="page-head">
@@ -67,6 +70,18 @@ export function About() {
             </span>
           </div>
         </div>
+      </div>
+
+      <div className="card" style={{ marginTop: 20 }}>
+        <h2 style={{ fontSize: 17, fontWeight: 600 }}>How memories are found</h2>
+        <p style={{ marginTop: 10 }}>{describeRecall(recall)}</p>
+        <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+          The sentence model is all-MiniLM-L6-v2, about 36 MiB with its runtime. It comes from this site
+          itself, its files are checked against a pinned checksum, and it then runs on your device. Finding
+          memories by meaning connects "What should a doctor like me read?" with "Works as a physician", which
+          matching words cannot. The model reads English: a message that is mostly in another script is
+          matched by words instead, and so is every message when the model is not available.
+        </p>
       </div>
 
       <div className="card" style={{ marginTop: 20 }}>

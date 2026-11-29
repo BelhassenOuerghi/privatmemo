@@ -17,19 +17,16 @@ It is free, open source and non-commercial, and it is designed to run entirely o
 
 This file only claims what is merged.
 
-| Stage             | What it delivers                                                                               | Status                                                   |
-| ----------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
-| 1. Live demo      | Memory engine, edge API with provider fallback, web app with the Memory Inspector              | Built, not yet deployed                                  |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                      | Planned ([#9](../../issues/9))                           |
-| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                       | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
-| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet. | Planned ([#12](../../issues/12))                         |
+| Stage             | What it delivers                                                                                                       | Status                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                  |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Planned ([#9](../../issues/9))                           |
+| 3. Trained models | A "worth remembering" classifier and a recall ranker, run in the browser                                               | Planned ([#10](../../issues/10), [#11](../../issues/11)) |
+| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                         |
 
-Two things are still open inside Stage 1:
+One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 
-- **Deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
-- **Semantic embeddings** ([#6](../../issues/6)). Recall currently uses a lexical embedder that matches words and spelling, not meaning.
-
-What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser, with a script that is not yet part of this repository ([#22](../../issues/22)). Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
 
 ## How it works
 
@@ -38,6 +35,8 @@ flowchart LR
   subgraph Browser["Your browser"]
     UI["Web app (React)"]
     Engine["Memory engine<br/>extract, score, recall, reconcile"]
+    Model["Sentence model<br/>WebAssembly, in a worker"]
+    Engine <--> Model
     DB[("IndexedDB<br/>memories, conversations")]
     UI <--> Engine
     Engine <--> DB
@@ -54,15 +53,26 @@ flowchart LR
 
 Every message goes through the same loop:
 
-1. **Recall.** The message is embedded in the browser and the stored memories are ranked: `score = 0.5 × relevance + 0.2 × recency + 0.3 × importance`. A memory below a relevance threshold is not eligible, however recent or important it is.
+1. **Recall.** The message is turned into a vector in the browser and the stored memories are ranked: `score = 0.5 × relevance + 0.2 × recency + 0.3 × importance`. A memory below a relevance cut-off is not eligible, however recent or important it is.
 2. **Reply.** The companion's description, the user's first name, the recalled memories and the recent turns are sent to the Worker, which forwards them to the first model provider that starts writing. If none can be reached, the browser writes a scripted reply and says so.
 3. **Learn.** If the message mentions the user (I, me, my) and is not a plain question, memories are extracted from it: by a model when one is available (a second request, carrying the message and the id and text of at most eight stored memories that look related to it), otherwise by rules in the browser. The result is reconciled with what is known. A repeat reinforces a memory. A new value for the same slot (a new city), an exact denial, or a replacement the model flags replaces the old memory, which is kept and marked as replaced. Anything else is added, so some contradictions end up stored side by side.
 
 Each step is recorded with the reply. That record is what the Memory Inspector shows: the memories used, the memories sent for extraction, the size of what was sent, and which model answered.
 
+### Recall by meaning, on the device
+
+Relevance comes from a sentence-embedding model, [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (Apache-2.0), that runs in the browser. It connects "What should a doctor like me read?" with "Works as a physician", which matching words cannot do.
+
+- **Served from the app's own origin.** The 22 MiB quantised model and the 14 MiB WebAssembly runtime are static files of the app, so the Content-Security-Policy stays at `connect-src 'self'`, and the text being embedded never leaves the device.
+- **Verified before use.** The model files are pinned to one upstream revision. `pnpm fetch-model` checks size and SHA-256 when it downloads them, and the browser checks them again before it runs them.
+- **Off the main thread.** The model runs in a worker. Tokenizing, one sequence per run, mean pooling and normalisation are written out in [`apps/web/src/embedding`](apps/web/src/embedding) rather than taken from a pipeline library, and a test checks the result against the reference implementation.
+- **Never required.** The app starts on word matching, which needs nothing downloaded, and moves to the model once it has loaded. If the model cannot load, or stops working, the app stays on word matching and says so on its "How it works" page. A turn that falls back never overwrites the vectors the model has stored.
+- **Cut-offs set by rule, and reported with their limits.** How similar is "relevant", "related" or "the same statement" differs per embedder. For the model, the three cut-offs are chosen by stated rules on a small labelled set, and CI regenerates [`calibration/REPORT.md`](apps/web/calibration/REPORT.md) on every change. The report says how firm each choice is, and what the model cannot do: it scores "Has a meeting on Monday" and "Has a meeting on Tuesday" at 0.94, so it is not trusted to decide that two statements are the same.
+- **English, and kept to it.** The model reads English. In a script it cannot read, every unrelated memory would pass as relevant, so a message that is mostly in another script is matched by words instead, and the extractor is asked to write what it stores in English. That keeps recall from going wrong; it does not make it work. For a message in another language the app recalls little, and the rules that decide what is worth remembering are English too, so it learns little from one.
+
 ### What is hand-set, and will be measured
 
-The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. Stages 2 and 3 exist to measure and replace them.
+The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. The similarity cut-offs are fitted on a small hand-written set with no held-out split. Stages 2 and 3 exist to measure and replace them.
 
 ## Privacy
 
@@ -80,13 +90,15 @@ Requires Node 22.12 or later (CI uses 24) and pnpm.
 
 ```bash
 pnpm install
+pnpm fetch-model    # optional: the sentence model for recall by meaning (22 MiB, verified)
 pnpm dev            # web app on http://localhost:5173, API on http://localhost:8787
 ```
 
-It works with no keys at all: replies are scripted, and the memory system runs for real. To get model-written replies, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` and add a key and a model id for any one provider.
+It works with no keys and without the model: replies are scripted, memories are found by matching words, and the rest of the memory system runs for real. To get model-written replies, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` and add a key and a model id for any one provider.
 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
+pnpm e2e            # browser tests against the built app (see e2e/README.md)
 ```
 
 ## Deploy
@@ -97,6 +109,7 @@ The whole app is one Cloudflare Worker on the free plan.
 2. Deploy, then store the key as a secret:
 
 ```bash
+pnpm fetch-model
 pnpm build
 pnpm --filter @privatmemo/api run deploy
 pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY   # or another provider's key
@@ -110,6 +123,7 @@ After that, a push to `main` deploys automatically once CI has passed, provided 
 | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | [`packages/core`](packages/core) | The memory engine. Pure TypeScript, no DOM, no network.                                                |
 | [`apps/api`](apps/api)           | The Cloudflare Worker: model proxy with fallback, extraction endpoint, daily quota.                    |
+| [`e2e`](e2e)                     | Browser tests against the built app, served by the Worker.                                             |
 | [`apps/web`](apps/web)           | The web app: landing page, companions, chat with the Memory Inspector, memory page, export and import. |
 
 ## How it is developed

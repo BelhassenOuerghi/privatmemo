@@ -1,4 +1,5 @@
 import type { SimilarityCalibration } from '@privatmemo/core';
+import manifest from '../../model.manifest.json';
 
 /**
  * The sentence-embedding model the app runs on the user's device.
@@ -9,7 +10,7 @@ import type { SimilarityCalibration } from '@privatmemo/core';
  * their checksums are pinned in `model.manifest.json`.
  */
 export const SENTENCE_MODEL = {
-  name: 'all-MiniLM-L6-v2',
+  name: manifest.name,
   /**
    * Stored with every vector. It names the weights, the quantisation and the pooling, since changing
    * any of them changes the vectors. All vectors come from the WebAssembly runtime, one text per run.
@@ -27,6 +28,15 @@ export const SENTENCE_MODEL = {
     tokenizerConfig: 'tokenizer_config.json',
   },
 } as const;
+
+export interface PinnedFile {
+  path: string;
+  bytes: number;
+  sha256: string;
+}
+
+/** Size and SHA-256 of every model file, as pinned in the manifest. The browser checks them before using a file. */
+export const PINNED_FILES: readonly PinnedFile[] = manifest.files;
 
 /**
  * Cut-offs for this model. Each value is what the rule in `calibration/analysis.ts` picks on

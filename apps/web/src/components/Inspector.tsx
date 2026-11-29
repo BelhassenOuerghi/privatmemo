@@ -1,3 +1,4 @@
+import { describeEmbedder } from '../embedding/describe';
 import type { Inspection } from '../storage/store';
 
 const two = (value: number) => value.toFixed(2);
@@ -161,7 +162,8 @@ export function Inspector({
             </div>
           </div>
           <p className="muted" style={{ marginTop: 10, fontSize: 12 }}>
-            Memories ranked with <span className="mono">{inspection.embedder}</span>.
+            {`Memories were found ${describeEmbedder(inspection.embedder)} (`}
+            <span className="mono">{inspection.embedder}</span>).
           </p>
         </>
       )}

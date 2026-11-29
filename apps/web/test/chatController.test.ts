@@ -90,7 +90,8 @@ describe('sendMessage without a model', () => {
     const stored = await store.load();
     expect(stored.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
     expect(stored.memories).toHaveLength(2);
-    expect(stored.memories.every((m) => m.embedding?.vector.length === 384)).toBe(true);
+    // Word-matching vectors are cheap to recompute, so they are used for the turn and not stored.
+    expect(stored.memories.every((m) => m.embedding === undefined)).toBe(true);
   });
 
   it('recalls what it learned earlier and counts the recall', async () => {
@@ -434,6 +435,7 @@ describe('similarity cut-offs', () => {
     id: 'calibrated-test',
     dim: hashing.dim,
     calibration,
+    storesVectors: true,
     embed: (texts) => hashing.embed(texts),
   });
   const lisbon = (embedder: Embedder): Memory => ({
@@ -516,6 +518,98 @@ describe('relatedKnown', () => {
       embedder,
     );
     expect(known).toEqual([{ id: 'mine', text: 'Lives in Lisbon' }]);
+  });
+});
+
+describe('which embedder a turn uses, and what it stores', () => {
+  const hashing = new HashingEmbedder();
+  /** Stands in for the sentence model: stores its vectors, and can be made to fail. */
+  const model = (failFromCall = Number.POSITIVE_INFINITY) => {
+    let calls = 0;
+    const embedder: Embedder & { calls: () => number } = {
+      id: 'model-test',
+      dim: hashing.dim,
+      calibration: hashing.calibration,
+      storesVectors: true,
+      calls: () => calls,
+      async embed(texts) {
+        calls += 1;
+        if (calls >= failFromCall) throw new Error('the sentence model stopped answering');
+        return hashing.embed(texts);
+      },
+    };
+    return embedder;
+  };
+  const lisbon: Memory = {
+    id: 'lisbon',
+    text: 'Lives in Lisbon',
+    type: 'fact',
+    importance: 0.7,
+    createdAt: 0,
+    recallCount: 0,
+    status: 'active',
+    companionId: 'mira',
+    embedding: { model: 'model-test', vector: hashing.embedOne('Lives in Lisbon') },
+  };
+
+  it('stores the vectors of an embedder that keeps them, also for new memories', async () => {
+    const { deps, send, store } = setup();
+    deps.embedder = model();
+    await send('I live in Lisbon.');
+    const stored = (await store.load()).memories;
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.embedding).toMatchObject({ model: 'model-test' });
+  });
+
+  it('falls back for the whole turn when the embedder fails at the start, and leaves stored vectors alone', async () => {
+    const { deps, state, send, store } = setup();
+    await store.saveMemories([lisbon]);
+    state.memories = [lisbon];
+    deps.embedder = model(1);
+    deps.fallbackEmbedder = hashing;
+
+    const result = await send('What is the weather in Lisbon like?');
+
+    // The turn worked, on word matching, and still recalled the memory.
+    expect(result.reply.inspection?.embedder).toBe(hashing.id);
+    expect(result.reply.inspection?.used.map((used) => used.text)).toEqual(['Lives in Lisbon']);
+    // The memory keeps the model's vector, in what is returned and in what is stored.
+    expect(result.memories[0]?.embedding).toEqual(lisbon.embedding);
+    const [stored] = (await store.load()).memories;
+    expect(stored?.embedding).toEqual(lisbon.embedding);
+    expect(stored?.recallCount).toBe(1);
+  });
+
+  it('fails the turn when the embedder fails and there is nothing to fall back to', async () => {
+    const { deps, send } = setup();
+    deps.embedder = model(1);
+    await expect(send('I live in Lisbon.')).rejects.toThrow('stopped answering');
+  });
+
+  it('keeps a new memory without a vector when the embedder fails after the reply', async () => {
+    const { deps, send, store } = setup();
+    // Call 1 embeds the message; call 2 would embed what was learned from it.
+    deps.embedder = model(2);
+    deps.fallbackEmbedder = hashing;
+    const result = await send('I live in Lisbon.');
+    expect(active(result.memories)).toEqual(['Lives in Lisbon']);
+    expect((await store.load()).memories[0]?.embedding).toBeUndefined();
+
+    // The next turn gives it one.
+    deps.embedder = model();
+    await send('What is the weather in Lisbon like?');
+    expect((await store.load()).memories[0]?.embedding).toMatchObject({ model: 'model-test' });
+  });
+
+  it("gives memories the model's vectors once the model is the embedder, and stores them", async () => {
+    const { deps, state, send, store } = setup();
+    const plain: Memory = { ...lisbon, id: 'plain' };
+    delete plain.embedding;
+    await store.saveMemories([plain]);
+    state.memories = [plain];
+    deps.embedder = model();
+    await send('Tell me a joke.');
+    expect((await store.load()).memories[0]?.embedding).toMatchObject({ model: 'model-test' });
   });
 });
 
