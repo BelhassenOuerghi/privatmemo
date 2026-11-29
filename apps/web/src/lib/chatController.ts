@@ -65,8 +65,6 @@ export interface SendResult {
   unavailable?: Extract<ChatOutcome, { kind: 'unavailable' }>;
 }
 
-/** Only memories at least this similar to the message are offered to the extractor as candidates for replacement. */
-const MIN_SIMILARITY_FOR_EXTRACTION = 0.2;
 const MAX_KNOWN_FOR_EXTRACTION = 8;
 
 /** Gives every active memory a vector from the current embedder, re-embedding ones made by another. */
@@ -93,13 +91,18 @@ export async function ensureEmbedded(
  * The known memories that go to the extractor with the message, so it can say
  * "this replaces that". Only memories related to the message are sent: an
  * unrelated memory cannot be contradicted by it, and has no reason to leave
- * the browser.
+ * the browser. How similar counts as related depends on the embedder, so the
+ * cut-off is passed in.
  */
-export function relatedKnown(queryVector: readonly number[], memories: readonly Memory[]): KnownMemory[] {
+export function relatedKnown(
+  queryVector: readonly number[],
+  memories: readonly Memory[],
+  minSimilarity: number,
+): KnownMemory[] {
   return memories
     .filter((memory) => memory.status === 'active' && memory.embedding)
     .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
-    .filter(({ similarity }) => similarity >= MIN_SIMILARITY_FOR_EXTRACTION)
+    .filter(({ similarity }) => similarity >= minSimilarity)
     .sort((a, b) => b.similarity - a.similarity)
     .slice(0, MAX_KNOWN_FOR_EXTRACTION)
     .map(({ memory }) => {
@@ -127,7 +130,11 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   // 1. Recall.
   const embedded = await ensureEmbedded(embedder, input.memories);
   const [queryVector = []] = await embedder.embed([text]);
-  const ranked = retrieve(queryVector, embedded.memories, { now: startedAt, model: embedder.id });
+  const ranked = retrieve(queryVector, embedded.memories, {
+    now: startedAt,
+    model: embedder.id,
+    minRelevance: embedder.calibration.minRelevance,
+  });
 
   // 2. Reply.
   const prompt = buildPrompt({
@@ -206,7 +213,7 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   if (salience(text).worthRemembering) {
     let viaModel: MemoryCandidate[] | null = null;
     if (outcome.kind === 'reply') {
-      const known = relatedKnown(queryVector, embedded.memories);
+      const known = relatedKnown(queryVector, embedded.memories, embedder.calibration.related);
       extractionRequest = {
         knownCount: known.length,
         tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
@@ -228,7 +235,13 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       const vector = candidateVectors[index];
       return vector ? { ...cand, embedding: { model: embedder.id, vector } } : cand;
     }),
-    { now: startedAt, companionId, messageId: userMessage.id, newId: deps.newId },
+    {
+      now: startedAt,
+      companionId,
+      messageId: userMessage.id,
+      newId: deps.newId,
+      duplicateThreshold: embedder.calibration.duplicate,
+    },
   );
 
   // Recalled memories get their statistics updated, unless this turn replaced them.

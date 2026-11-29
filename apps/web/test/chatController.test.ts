@@ -1,4 +1,4 @@
-import { DEMO_NOTICE, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import { DEMO_NOTICE, type Embedder, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
 import { describe, expect, it } from 'vitest';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { type ChatDeps, ensureEmbedded, sendMessage } from '../src/lib/chatController';
@@ -358,6 +358,81 @@ describe('a reply survives trouble after it was written', () => {
     const api = fakeApi({ chat: async () => reply, extract: async () => [] });
     const { send } = setup(api);
     expect((await send("I'm vegetarian.")).reply.inspection?.trace.latencyMs).toBe(1000);
+  });
+});
+
+describe('similarity cut-offs', () => {
+  const reply: ChatOutcome = {
+    kind: 'reply',
+    text: 'Noted.',
+    provider: 'groq',
+    providerLabel: 'Groq',
+    model: 'some-model',
+    truncated: false,
+  };
+  const hashing = new HashingEmbedder();
+  /** The hashing embedder under another name, with cut-offs of the test's choosing. */
+  const calibrated = (calibration: Embedder['calibration']): Embedder => ({
+    id: 'calibrated-test',
+    dim: hashing.dim,
+    calibration,
+    embed: (texts) => hashing.embed(texts),
+  });
+  const lisbon = (embedder: Embedder): Memory => ({
+    id: 'lisbon',
+    text: 'Lives in Lisbon',
+    type: 'fact',
+    importance: 0.7,
+    createdAt: 0,
+    recallCount: 0,
+    status: 'active',
+    companionId: 'mira',
+    embedding: { model: embedder.id, vector: hashing.embedOne('Lives in Lisbon') },
+  });
+
+  it('come from the embedder: the same memory is recalled or not depending on its recall cut-off', async () => {
+    for (const [minRelevance, recalled] of [
+      [0.05, ['Lives in Lisbon']],
+      [0.99, []],
+    ] as const) {
+      const { deps, state, send } = setup();
+      deps.embedder = calibrated({ minRelevance, related: 0.2, duplicate: 0.92 });
+      state.memories = [lisbon(deps.embedder)];
+      const result = await send('What is the weather in Lisbon like?');
+      expect(result.reply.inspection?.used.map((used) => used.text)).toEqual(recalled);
+    }
+  });
+
+  it('come from the embedder: a memory is offered to the extractor or not depending on its related cut-off', async () => {
+    for (const [related, offered] of [
+      [0.05, ['Lives in Lisbon']],
+      [0.99, []],
+    ] as const) {
+      const api = fakeApi({ chat: async () => reply, extract: async () => [] });
+      const { deps, state, send } = setup(api);
+      deps.embedder = calibrated({ minRelevance: 0.2, related, duplicate: 0.92 });
+      state.memories = [lisbon(deps.embedder)];
+      await send('I moved from Lisbon to Berlin last month.');
+      const [call] = api.extractCalls as { known: { text: string }[] }[];
+      expect(call?.known.map((known) => known.text)).toEqual(offered);
+    }
+  });
+
+  it('come from the embedder: a near-repeat is merged or kept depending on its duplicate cut-off', async () => {
+    for (const [duplicate, count] of [
+      [0.5, 1],
+      [0.999, 2],
+    ] as const) {
+      const api = fakeApi({
+        chat: async () => reply,
+        extract: async () => [{ text: 'Lives in Lisbon, Portugal', type: 'fact', importance: 0.7 }],
+      });
+      const { deps, state, send } = setup(api);
+      deps.embedder = calibrated({ minRelevance: 0.2, related: 0.2, duplicate });
+      state.memories = [lisbon(deps.embedder)];
+      const result = await send('I live in Lisbon, Portugal.');
+      expect(active(result.memories)).toHaveLength(count);
+    }
   });
 });
 

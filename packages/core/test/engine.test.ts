@@ -76,6 +76,10 @@ describe('scoring', () => {
 });
 
 describe('HashingEmbedder', () => {
+  it('carries its own similarity cut-offs', () => {
+    expect(new HashingEmbedder().calibration).toEqual({ minRelevance: 0.2, duplicate: 0.92, related: 0.2 });
+  });
+
   const embedder = new HashingEmbedder();
 
   it('returns unit-length vectors of the stated size', async () => {
