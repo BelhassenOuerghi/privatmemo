@@ -7,6 +7,7 @@ import {
   nextReset,
   parseLimit,
   readJson,
+  subscriberKey,
   utcDay,
 } from '../src/http';
 import { completeOnce, configuredProviders, openChatStream, providerStatus } from '../src/providers';
@@ -129,6 +130,121 @@ describe('openChatStream', () => {
   });
 });
 
+describe('when a provider answers but does not deliver', () => {
+  const messages = [{ role: 'user' as const, content: 'Hi' }];
+  const quick = {
+    maxTokens: 50,
+    temperature: 0,
+    connectTimeoutMs: 40,
+    firstTextTimeoutMs: 40,
+    idleTimeoutMs: 40,
+  };
+
+  /** A 200 response that sends the given lines and then never sends anything else and never closes. */
+  function stalled(lines: string[]): Response {
+    const encoder = new TextEncoder();
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const line of lines) controller.enqueue(encoder.encode(`data: ${line}\n\n`));
+        },
+      }),
+      { status: 200 },
+    );
+  }
+
+  it('falls back when the first provider answers 200 with an empty reply', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(sseResponse([]))
+        .mockResolvedValueOnce(sseResponse([delta('ok'), '[DONE]'])),
+    );
+    const { stream, failures } = await openChatStream(configuredProviders(ALL_KEYS), messages, quick);
+    expect(stream?.provider.name).toBe('workers-ai');
+    expect(failures.map((f) => [f.provider, f.reason])).toEqual([['groq', 'empty reply']]);
+  });
+
+  it('falls back when the first thing a provider sends is an error', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          sseResponse([JSON.stringify({ error: { message: 'the prompt was: secret' } })]),
+        )
+        .mockResolvedValueOnce(sseResponse([delta('ok'), '[DONE]'])),
+    );
+    const { stream, failures } = await openChatStream(configuredProviders(ALL_KEYS), messages, quick);
+    expect(stream?.provider.name).toBe('workers-ai');
+    // The provider's own message is never kept: it can echo the prompt.
+    expect(JSON.stringify(failures.map((f) => [f.message, f.reason]))).not.toContain('secret');
+  });
+
+  it('skips a provider that never sends headers, and one that sends headers but no text', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValueOnce(stalled([]))
+        .mockResolvedValueOnce(sseResponse([delta('ok'), '[DONE]'])),
+    );
+    const { stream, failures } = await openChatStream(configuredProviders(ALL_KEYS), messages, quick);
+    expect(stream?.provider.name).toBe('openrouter');
+    expect(failures.map((f) => f.reason)).toEqual(['no response in time', 'went quiet']);
+  });
+
+  it('reports a reply that goes quiet half-way instead of waiting forever', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => stalled([delta('Half')])),
+    );
+    const { stream } = await openChatStream(configuredProviders(ALL_KEYS), messages, quick);
+    const received: string[] = [];
+    await expect(
+      (async () => {
+        for await (const part of stream?.deltas ?? []) received.push(part);
+      })(),
+    ).rejects.toMatchObject({ reason: 'went quiet' });
+    expect(received).toEqual(['Half']);
+  });
+
+  it('reports a reply that ends without the completion marker as cut off', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sseResponse([delta('Half')])),
+    );
+    const { stream } = await openChatStream(configuredProviders(ALL_KEYS), messages, quick);
+    await expect(
+      (async () => {
+        for await (const _part of stream?.deltas ?? []) {
+          // drain
+        }
+      })(),
+    ).rejects.toMatchObject({ reason: 'ended early' });
+  });
+
+  it('gives up on a non-streaming call whose body never arrives', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => stalled([])),
+    );
+    const { result, failures } = await completeOnce(configuredProviders(ALL_KEYS), messages, {
+      maxTokens: 50,
+      temperature: 0,
+      totalTimeoutMs: 40,
+    });
+    expect(result).toBeNull();
+    expect(failures.map((f) => f.reason)).toEqual([
+      'no answer in time',
+      'no answer in time',
+      'no answer in time',
+    ]);
+  });
+});
+
 describe('completeOnce', () => {
   const messages = [{ role: 'user' as const, content: 'Hi' }];
   const options = { maxTokens: 50, temperature: 0 };
@@ -145,9 +261,10 @@ describe('completeOnce', () => {
           }),
         ),
     );
-    const result = await completeOnce(configuredProviders(ALL_KEYS), messages, options);
+    const { result, failures } = await completeOnce(configuredProviders(ALL_KEYS), messages, options);
     expect(result?.text).toBe('{"memories":[]}');
     expect(result?.provider.name).toBe('workers-ai');
+    expect(failures.map((f) => [f.provider, f.status])).toEqual([['groq', 500]]);
   });
 
   it('returns null when nobody answers with text', async () => {
@@ -158,7 +275,9 @@ describe('completeOnce', () => {
           new Response(JSON.stringify({ choices: [{ message: { content: null } }] }), { status: 200 }),
       ),
     );
-    expect(await completeOnce(configuredProviders(ALL_KEYS), messages, options)).toBeNull();
+    const { result, failures } = await completeOnce(configuredProviders(ALL_KEYS), messages, options);
+    expect(result).toBeNull();
+    expect(failures).toHaveLength(3);
   });
 });
 
@@ -198,11 +317,49 @@ describe('request validation', () => {
     ).toBe(false);
   });
 
-  it('reads JSON bodies and refuses broken or oversized ones', async () => {
+  it('reads JSON bodies and refuses broken ones', async () => {
     const request = (body: string) => new Request('https://example.test/api/chat', { method: 'POST', body });
-    expect(await readJson(request('{"a":1}'))).toEqual({ a: 1 });
-    expect(await readJson(request('{broken'))).toBeUndefined();
-    expect(await readJson(request(JSON.stringify({ a: 'x'.repeat(100) })), 50)).toBeUndefined();
+    expect(await readJson(request('{"a":1}'))).toEqual({ ok: true, value: { a: 1 } });
+    expect(await readJson(request('{broken'))).toEqual({ ok: false, status: 400 });
+    expect(await readJson(new Request('https://example.test/api/chat', { method: 'POST' }))).toEqual({
+      ok: false,
+      status: 400,
+    });
+  });
+
+  it('refuses an oversized body by its declared length, without reading it', async () => {
+    const request = new Request('https://example.test/api/chat', {
+      method: 'POST',
+      body: 'x'.repeat(1000),
+      headers: { 'content-length': '100000000' },
+    });
+    expect(await readJson(request, 64_000)).toEqual({ ok: false, status: 413 });
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it('stops reading as soon as the limit is passed, and counts bytes, not characters', async () => {
+    const encoder = new TextEncoder();
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(encoder.encode('x'.repeat(1000)));
+      },
+    });
+    const streamed = new Request('https://example.test/api/chat', {
+      method: 'POST',
+      body: endless,
+      duplex: 'half',
+    } as RequestInit);
+    expect(await readJson(streamed, 10_000)).toEqual({ ok: false, status: 413 });
+    expect(sent).toBeLessThan(20);
+
+    // 30,000 euro signs are 30,000 characters but 90,000 bytes.
+    const wide = new Request('https://example.test/api/chat', {
+      method: 'POST',
+      body: JSON.stringify({ a: '€'.repeat(30_000) }),
+    });
+    expect(await readJson(wide, 64_000)).toEqual({ ok: false, status: 413 });
   });
 });
 
@@ -224,11 +381,31 @@ describe('origin check', () => {
 });
 
 describe('small helpers', () => {
-  it('parses limits with a fallback', () => {
+  it('parses limits strictly, and lets zero mean "allow nothing"', () => {
     expect(parseLimit('25', 60)).toBe(25);
+    expect(parseLimit(' 25 ', 60)).toBe(25);
+    expect(parseLimit('0', 3000)).toBe(0);
     expect(parseLimit(undefined, 60)).toBe(60);
+    expect(parseLimit('', 60)).toBe(60);
     expect(parseLimit('zero', 60)).toBe(60);
     expect(parseLimit('-3', 60)).toBe(60);
+    expect(parseLimit('1e3', 3000)).toBe(3000);
+    expect(parseLimit('12abc', 3000)).toBe(3000);
+  });
+
+  it('counts one IPv6 subscriber as one visitor', () => {
+    expect(subscriberKey('203.0.113.7')).toBe('203.0.113.7');
+    expect(subscriberKey('::ffff:203.0.113.7')).toBe('203.0.113.7');
+    expect(subscriberKey(null)).toBe('local');
+    expect(subscriberKey('  ')).toBe('local');
+
+    const first = subscriberKey('2001:db8:aaaa:bbbb::1');
+    expect(first).toBe('2001:db8:aaaa:bbbb::/64');
+    expect(subscriberKey('2001:db8:aaaa:bbbb::14')).toBe(first);
+    expect(subscriberKey('2001:0DB8:AAAA:BBBB:1:2:3:4')).toBe(first);
+    expect(subscriberKey('2001:db8:aaaa:cccc::1')).not.toBe(first);
+    expect(subscriberKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(subscriberKey('::1')).toBe('0:0:0:0::/64');
   });
 
   it('computes the quota day and its reset time in UTC', () => {

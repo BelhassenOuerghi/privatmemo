@@ -35,5 +35,4 @@
   //   GROQ_API_KEY
   //   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_AI_TOKEN
   //   OPENROUTER_API_KEY
-  //   QUOTA_SALT   (any long random string)
 }

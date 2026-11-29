@@ -30,7 +30,7 @@ export interface ProviderStatus {
 
 const has = (value: string | undefined): value is string => typeof value === 'string' && value.trim() !== '';
 
-/** Providers in the order they are tried. The first one that accepts the request writes the reply. */
+/** Providers in the order they are tried. The first one that starts writing a reply keeps it. */
 export function providerStatus(env: ProviderEnv): ProviderStatus[] {
   const cloudflareKey = has(env.CLOUDFLARE_ACCOUNT_ID) && has(env.CLOUDFLARE_AI_TOKEN);
   const rows: { name: Provider['name']; label: string; key: boolean; model?: string }[] = [
@@ -51,9 +51,10 @@ export function providerStatus(env: ProviderEnv): ProviderStatus[] {
 }
 
 export function configuredProviders(env: ProviderEnv): Provider[] {
+  const account = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
   const urls: Record<Provider['name'], string> = {
     groq: 'https://api.groq.com/openai/v1/chat/completions',
-    'workers-ai': `https://api.cloudflare.com/client/v4/accounts/${env.CLOUDFLARE_ACCOUNT_ID ?? ''}/ai/v1/chat/completions`,
+    'workers-ai': `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`,
     openrouter: 'https://openrouter.ai/api/v1/chat/completions',
   };
   const keys: Record<Provider['name'], string | undefined> = {
@@ -72,101 +73,180 @@ export function configuredProviders(env: ProviderEnv): Provider[] {
     }));
 }
 
+/**
+ * Why a provider could not be used. `status` is the HTTP status, or 0 when
+ * there was none (network failure, timeout). `reason` is a fixed label chosen
+ * here: the provider's own error text is never kept, because it can echo the prompt.
+ */
 export class ProviderError extends Error {
   readonly provider: string;
   readonly status: number;
+  readonly reason: string;
 
-  constructor(provider: string, status: number, message: string) {
-    super(message);
+  constructor(provider: string, status: number, reason: string) {
+    super(`${provider}: ${reason}`);
     this.name = 'ProviderError';
     this.provider = provider;
     this.status = status;
+    this.reason = reason;
   }
 }
 
 export interface CallOptions {
   maxTokens: number;
   temperature: number;
-  /** Give up if the provider has not started answering within this time. */
+  /** Give up if the provider has not sent response headers within this time. */
   connectTimeoutMs?: number;
+  /** Give up if no reply text has arrived within this time after the headers. */
+  firstTextTimeoutMs?: number;
+  /** Give up if a reply that has started goes quiet for this long. */
+  idleTimeoutMs?: number;
+  /** Give up on a non-streaming call that has not finished within this time. */
+  totalTimeoutMs?: number;
 }
 
-async function post(provider: Provider, body: unknown, connectTimeoutMs: number): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), connectTimeoutMs);
-  try {
-    const response = await fetch(provider.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!response.ok) {
-      // Keep the provider's reason for the logs, but never forward it to the visitor verbatim.
-      const detail = (await response.text().catch(() => '')).slice(0, 200);
-      throw new ProviderError(provider.name, response.status, detail || response.statusText);
-    }
-    return response;
-  } catch (error) {
-    if (error instanceof ProviderError) throw error;
-    throw new ProviderError(provider.name, 0, error instanceof Error ? error.message : 'network error');
-  } finally {
-    clearTimeout(timer);
-  }
+const TIMEOUT = Symbol('timeout');
+
+/** Resolves with the promise's value, or with `TIMEOUT` if it takes longer than `ms`. */
+function orTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMEOUT> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(TIMEOUT), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+function request(provider: Provider, body: unknown, signal: AbortSignal): Promise<Response> {
+  return fetch(provider.url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
+    body: JSON.stringify(body),
+    signal,
+  });
+}
+
+function payload(
+  provider: Provider,
+  messages: readonly ChatMessage[],
+  options: CallOptions,
+  stream: boolean,
+) {
+  return {
+    model: provider.model,
+    messages,
+    stream,
+    max_tokens: options.maxTokens,
+    temperature: options.temperature,
+  };
 }
 
 export interface OpenedStream {
   provider: Provider;
-  /** Text deltas as the model writes them. */
+  /** Text deltas as the model writes them. Throws a `ProviderError` if the reply breaks off or goes quiet. */
   deltas: AsyncGenerator<string>;
   /** Filled in once the stream ends, if the provider reported token counts. */
   usage: () => TokenUsage | undefined;
 }
 
+/** Opens one provider's stream and waits until it has produced its first piece of reply text. */
+async function openOne(
+  provider: Provider,
+  messages: readonly ChatMessage[],
+  options: CallOptions,
+): Promise<OpenedStream> {
+  const { connectTimeoutMs = 15_000, firstTextTimeoutMs = 15_000, idleTimeoutMs = 30_000 } = options;
+  const controller = new AbortController();
+  const fail = (status: number, reason: string) => {
+    controller.abort();
+    return new ProviderError(provider.name, status, reason);
+  };
+
+  let response: Response | typeof TIMEOUT;
+  try {
+    response = await orTimeout(
+      request(provider, payload(provider, messages, options, true), controller.signal),
+      connectTimeoutMs,
+    );
+  } catch {
+    throw fail(0, 'network error');
+  }
+  if (response === TIMEOUT) throw fail(0, 'no response in time');
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => {});
+    throw fail(response.status, 'refused');
+  }
+  if (!response.body) throw fail(response.status, 'empty response');
+
+  const events = sseData(response.body)[Symbol.asyncIterator]();
+  let usage: TokenUsage | undefined;
+  let finished = false;
+
+  /** The next piece of text, or null when the provider says the reply is complete. */
+  const nextText = async (timeoutMs: number): Promise<string | null> => {
+    for (;;) {
+      let next: IteratorResult<string> | typeof TIMEOUT;
+      try {
+        next = await orTimeout(events.next(), timeoutMs);
+      } catch {
+        throw fail(0, 'connection lost');
+      }
+      if (next === TIMEOUT) throw fail(0, 'went quiet');
+      if (next.done) return null;
+      const chunk = readProviderChunk(next.value);
+      if (chunk.error) throw fail(response.status, 'error during reply');
+      if (chunk.usage) usage = chunk.usage;
+      if (chunk.text) return chunk.text;
+      if (chunk.finished) {
+        finished = true;
+        return null;
+      }
+    }
+  };
+
+  // A provider only "has" the reply once it has written some of it. A 200 with an
+  // empty body, or an error as the first event, counts as that provider failing.
+  const first = await nextText(firstTextTimeoutMs);
+  if (first === null) throw fail(response.status, 'empty reply');
+
+  const deltas = (async function* () {
+    yield first;
+    for (;;) {
+      const text = await nextText(idleTimeoutMs);
+      if (text === null) break;
+      yield text;
+    }
+    // Ending without the completion marker means the reply was cut off.
+    if (!finished) throw fail(response.status, 'ended early');
+  })();
+
+  return { provider, deltas, usage: () => usage };
+}
+
 /**
- * Tries each provider in order and returns the first stream that opens.
- * Falling back is only possible before the first byte: once a provider has
- * started writing, the reply is committed to it.
+ * Tries each provider in order and returns the first one that starts writing a
+ * reply. Falling back is only possible until then: once a provider has written
+ * its first piece of text, the reply is committed to it.
  */
 export async function openChatStream(
   providers: readonly Provider[],
   messages: readonly ChatMessage[],
   options: CallOptions,
-): Promise<
-  { stream: OpenedStream; failures: ProviderError[] } | { stream: null; failures: ProviderError[] }
-> {
+): Promise<{ stream: OpenedStream | null; failures: ProviderError[] }> {
   const failures: ProviderError[] = [];
   for (const provider of providers) {
     try {
-      const response = await post(
-        provider,
-        {
-          model: provider.model,
-          messages,
-          stream: true,
-          max_tokens: options.maxTokens,
-          temperature: options.temperature,
-        },
-        options.connectTimeoutMs ?? 15_000,
-      );
-      if (!response.body) throw new ProviderError(provider.name, response.status, 'empty response body');
-
-      let usage: TokenUsage | undefined;
-      const body = response.body;
-      const deltas = (async function* () {
-        for await (const payload of sseData(body)) {
-          const chunk = readProviderChunk(payload);
-          // A provider can fail after it has started answering; surface that instead of ending quietly.
-          if (chunk.error) throw new ProviderError(provider.name, 0, chunk.error);
-          if (chunk.usage) usage = chunk.usage;
-          if (chunk.text) yield chunk.text;
-          if (chunk.finished) return;
-        }
-      })();
-      return { stream: { provider, deltas, usage: () => usage }, failures };
+      return { stream: await openOne(provider, messages, options), failures };
     } catch (error) {
       failures.push(
-        error instanceof ProviderError ? error : new ProviderError(provider.name, 0, String(error)),
+        error instanceof ProviderError ? error : new ProviderError(provider.name, 0, 'unexpected error'),
       );
     }
   }
@@ -178,26 +258,39 @@ export async function completeOnce(
   providers: readonly Provider[],
   messages: readonly ChatMessage[],
   options: CallOptions,
-): Promise<{ text: string; provider: Provider } | null> {
+): Promise<{ result: { text: string; provider: Provider } | null; failures: ProviderError[] }> {
+  const { totalTimeoutMs = 20_000 } = options;
+  const failures: ProviderError[] = [];
+
   for (const provider of providers) {
+    const controller = new AbortController();
+    const fail = (status: number, reason: string) => {
+      controller.abort();
+      failures.push(new ProviderError(provider.name, status, reason));
+    };
     try {
-      const response = await post(
-        provider,
-        {
-          model: provider.model,
-          messages,
-          stream: false,
-          max_tokens: options.maxTokens,
-          temperature: options.temperature,
-        },
-        options.connectTimeoutMs ?? 15_000,
-      );
-      const data = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
-      const text = data.choices?.[0]?.message?.content;
-      if (typeof text === 'string') return { text, provider };
+      // One deadline for the whole call, headers and body together.
+      const read = async () => {
+        const response = await request(
+          provider,
+          payload(provider, messages, options, false),
+          controller.signal,
+        );
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => {});
+          return { status: response.status };
+        }
+        const data = (await response.json()) as { choices?: { message?: { content?: unknown } }[] };
+        return { status: response.status, text: data.choices?.[0]?.message?.content };
+      };
+      const outcome = await orTimeout(read(), totalTimeoutMs);
+      if (outcome === TIMEOUT) fail(0, 'no answer in time');
+      else if (typeof outcome.text === 'string')
+        return { result: { text: outcome.text, provider }, failures };
+      else fail(outcome.status, outcome.status >= 400 ? 'refused' : 'no text in answer');
     } catch {
-      // Try the next provider.
+      fail(0, 'network error');
     }
   }
-  return null;
+  return { result: null, failures };
 }

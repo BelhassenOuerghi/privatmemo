@@ -16,10 +16,10 @@ export interface Env {
   WORKERS_AI_MODEL?: string;
   OPENROUTER_MODEL?: string;
 
-  /** Requests one visitor may make per UTC day, and the ceiling for all visitors together. */
+  /**
+   * Requests one visitor may make per UTC day, and the ceiling for all visitors
+   * together. Whole numbers; zero means "allow nothing".
+   */
   DAILY_LIMIT_PER_VISITOR?: string;
   DAILY_LIMIT_TOTAL?: string;
-
-  /** Mixed into the visitor hash so stored counters cannot be linked back to an IP address. */
-  QUOTA_SALT?: string;
 }

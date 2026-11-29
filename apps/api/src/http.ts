@@ -70,19 +70,80 @@ export const extractRequestSchema = z.object({
     .default([]),
 });
 
-export async function readJson(request: Request, maxBytes = 64_000): Promise<unknown | undefined> {
-  const text = await request.text();
-  if (text.length > maxBytes) return undefined;
+export type BodyResult = { ok: true; value: unknown } | { ok: false; status: 400 | 413 };
+
+/**
+ * Reads a JSON body of at most `maxBytes` bytes. The limit is enforced while
+ * reading, so an oversized upload is refused without being buffered: first on
+ * the declared length, then on the bytes actually received (which also covers
+ * bodies sent without a length).
+ */
+export async function readJson(request: Request, maxBytes = 64_000): Promise<BodyResult> {
+  const declared = request.headers.get('content-length');
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) > maxBytes)
+    return { ok: false, status: 413 };
+  if (!request.body) return { ok: false, status: 400 };
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      return { ok: false, status: 413 };
+    }
+    chunks.push(value);
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   try {
-    return JSON.parse(text);
+    return { ok: true, value: JSON.parse(new TextDecoder().decode(bytes)) };
   } catch {
-    return undefined;
+    return { ok: false, status: 400 };
   }
 }
 
+/**
+ * Reads a limit from configuration. Only whole numbers are accepted; anything
+ * else falls back to the default. Zero is a valid limit and means "allow nothing",
+ * so spending can be paused by setting it.
+ */
 export function parseLimit(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? '', 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+  const text = value?.trim() ?? '';
+  return /^\d+$/.test(text) ? Number.parseInt(text, 10) : fallback;
+}
+
+/**
+ * The part of a network address that identifies one subscriber, used as the
+ * quota key. An IPv4 address is used whole. An IPv6 address is cut to its /64
+ * prefix, because one subscriber is normally given a whole /64 and could
+ * otherwise claim a fresh allowance from each of its addresses.
+ */
+export function subscriberKey(address: string | null): string {
+  const ip = (address ?? '').trim().toLowerCase();
+  if (ip === '') return 'local';
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
+  if (mapped?.[1]) return mapped[1];
+  if (!ip.includes(':')) return ip;
+
+  const [head = '', tail = ''] = ip.split('::');
+  const left = head === '' ? [] : head.split(':');
+  const right = tail === '' ? [] : tail.split(':');
+  const groups = ip.includes('::')
+    ? [...left, ...new Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
+    : left;
+  return `${groups
+    .slice(0, 4)
+    .map((group) => group.replace(/^0+(?=.)/, ''))
+    .join(':')}::/64`;
 }
 
 /** UTC calendar day, used as the quota window: "2026-11-29". */
