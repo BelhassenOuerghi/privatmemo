@@ -1,0 +1,258 @@
+import { DEMO_NOTICE, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import { describe, expect, it } from 'vitest';
+import type { ApiClient, ChatOutcome } from '../src/lib/api';
+import { type ChatDeps, ensureEmbedded, sendMessage } from '../src/lib/chatController';
+import { InMemoryStore, type StoredMessage } from '../src/storage/store';
+
+const mira = STARTER_PERSONAS[0];
+if (!mira) throw new Error('missing starter persona');
+
+const NO_MODEL: ChatOutcome = { kind: 'unavailable', reason: 'no_model' };
+
+function fakeApi(
+  overrides: Partial<ApiClient> = {},
+): ApiClient & { chatCalls: unknown[]; extractCalls: unknown[] } {
+  const chatCalls: unknown[] = [];
+  const extractCalls: unknown[] = [];
+  return {
+    chatCalls,
+    extractCalls,
+    async chat(messages, onDelta) {
+      chatCalls.push(messages);
+      return overrides.chat ? overrides.chat(messages, onDelta) : NO_MODEL;
+    },
+    async extract(message, known) {
+      extractCalls.push({ message, known });
+      return overrides.extract ? overrides.extract(message, known) : null;
+    },
+    async health() {
+      return null;
+    },
+  };
+}
+
+function setup(api: ApiClient = fakeApi()) {
+  let clock = Date.UTC(2026, 10, 29, 12);
+  let id = 0;
+  const store = new InMemoryStore();
+  const deps: ChatDeps = {
+    store,
+    api,
+    embedder: new HashingEmbedder(),
+    now: () => {
+      clock += 1000;
+      return clock;
+    },
+    newId: () => `id-${++id}`,
+  };
+  const state = { history: [] as StoredMessage[], memories: [] as Memory[] };
+  const send = async (text: string) => {
+    const result = await sendMessage(deps, {
+      text,
+      companion: mira as NonNullable<typeof mira>,
+      userName: 'Alex',
+      history: state.history,
+      memories: state.memories,
+    });
+    state.history = [...state.history, result.userMessage, result.reply];
+    state.memories = result.memories;
+    return result;
+  };
+  return { deps, store, state, send };
+}
+
+const active = (memories: Memory[]) => memories.filter((m) => m.status === 'active').map((m) => m.text);
+
+describe('sendMessage without a model', () => {
+  it('learns from the message with the rule-based extractor and says the reply is scripted', async () => {
+    const { send, store } = setup();
+    const result = await send("I'm a data analyst and I want to move into machine learning within a year.");
+
+    expect(active(result.memories)).toEqual([
+      'Is a data analyst',
+      'Wants to move into machine learning within a year',
+    ]);
+    expect(result.reply.text).toContain('I have kept 2 things');
+    expect(result.reply.text.endsWith(DEMO_NOTICE)).toBe(true);
+    expect(result.unavailable).toEqual(NO_MODEL);
+
+    const inspection = result.reply.inspection;
+    expect(inspection?.extraction).toBe('rules');
+    expect(inspection?.saved.map((s) => s.change)).toEqual(['new', 'new']);
+    expect(inspection?.used).toEqual([]);
+    expect(inspection?.sent).toBeNull();
+    expect(inspection?.trace.provider).toBe('scripted');
+
+    const stored = await store.load();
+    expect(stored.messages.map((m) => m.role)).toEqual(['user', 'assistant']);
+    expect(stored.memories).toHaveLength(2);
+    expect(stored.memories.every((m) => m.embedding?.vector.length === 384)).toBe(true);
+  });
+
+  it('recalls what it learned earlier and counts the recall', async () => {
+    const { send, store } = setup();
+    await send('I want to move into machine learning within a year.');
+    const result = await send('Which machine learning course should I start with?');
+
+    const used = result.reply.inspection?.used ?? [];
+    expect(used.map((u) => u.text)).toEqual(['Wants to move into machine learning within a year']);
+    expect(used[0]?.score).toBeGreaterThan(0);
+    expect(result.reply.text).toContain('this looked relevant');
+    // A question teaches nothing new.
+    expect(result.reply.inspection?.saved).toEqual([]);
+
+    const goal = (await store.load()).memories[0];
+    expect(goal?.recallCount).toBe(1);
+    expect(goal?.lastRecalledAt).toBeDefined();
+  });
+
+  it('replaces a memory when the user contradicts it and records what it replaced', async () => {
+    const { send, store } = setup();
+    await send('I live in Lisbon.');
+    const result = await send('I moved to Berlin last month.');
+
+    expect(active(result.memories)).toEqual(['Lives in Berlin']);
+    expect(result.reply.inspection?.saved).toEqual([
+      expect.objectContaining({
+        text: 'Lives in Berlin',
+        change: 'replaced',
+        replacedText: 'Lives in Lisbon',
+      }),
+    ]);
+
+    const stored = (await store.load()).memories;
+    const lisbon = stored.find((m) => m.text === 'Lives in Lisbon');
+    const berlin = stored.find((m) => m.text === 'Lives in Berlin');
+    expect(lisbon?.status).toBe('replaced');
+    expect(lisbon?.replacedBy).toBe(berlin?.id);
+  });
+
+  it('reinforces instead of duplicating when the same thing is said twice', async () => {
+    const { send } = setup();
+    await send("I'm vegetarian.");
+    const result = await send("I'm vegetarian.");
+    expect(result.memories).toHaveLength(1);
+    expect(result.reply.inspection?.saved.map((s) => s.change)).toEqual(['reinforced']);
+  });
+
+  it('skips extraction for small talk', async () => {
+    const { send } = setup();
+    const result = await send('ok thanks');
+    expect(result.memories).toEqual([]);
+    expect(result.reply.inspection?.extraction).toBe('skipped');
+    expect(result.reply.text).toContain('nothing in that message to remember');
+  });
+});
+
+describe('sendMessage with a model', () => {
+  const reply: ChatOutcome = {
+    kind: 'reply',
+    text: 'Noted. What have you tried so far?',
+    provider: 'groq',
+    providerLabel: 'Groq',
+    model: 'some-model',
+    usage: { promptTokens: 120, completionTokens: 9 },
+    truncated: false,
+  };
+
+  it('uses the model for the reply and for extraction, and records what was sent', async () => {
+    const api = fakeApi({
+      chat: async (_messages, onDelta) => {
+        onDelta?.('Noted.');
+        return reply;
+      },
+      extract: async () => [
+        { text: 'Works as a data analyst', type: 'fact', importance: 0.8, attribute: 'occupation' },
+      ],
+    });
+    const { deps, state } = setup(api);
+    const partials: string[] = [];
+    const result = await sendMessage(deps, {
+      text: "I'm a data analyst.",
+      companion: mira,
+      userName: 'Alex',
+      history: state.history,
+      memories: state.memories,
+      onDelta: (text) => partials.push(text),
+    });
+
+    expect(partials).toEqual(['Noted.']);
+    expect(result.reply.text).toBe(reply.text);
+    expect(result.unavailable).toBeUndefined();
+    expect(active(result.memories)).toEqual(['Works as a data analyst']);
+
+    const inspection = result.reply.inspection;
+    expect(inspection?.extraction).toBe('model');
+    expect(inspection?.trace).toMatchObject({
+      provider: 'groq',
+      model: 'some-model',
+      promptTokens: 120,
+      completionTokens: 9,
+      tokensEstimated: false,
+    });
+    expect(inspection?.sent?.totalTokens).toBeGreaterThan(0);
+
+    const [system, last] =
+      [api.chatCalls[0] as { role: string; content: string }[]].map((m) => [m[0], m.at(-1)])[0] ?? [];
+    expect(system?.content).toContain('You are Mira');
+    expect(last).toEqual({ role: 'user', content: "I'm a data analyst." });
+  });
+
+  it('falls back to the rules when the model cannot extract', async () => {
+    const api = fakeApi({ chat: async () => reply, extract: async () => null });
+    const { send } = setup(api);
+    const result = await send("I'm vegetarian.");
+    expect(result.reply.inspection?.extraction).toBe('rules');
+    expect(active(result.memories)).toEqual(['Is vegetarian']);
+  });
+
+  it('estimates token counts when the provider reports none', async () => {
+    const { usage: _usage, ...withoutUsage } = reply;
+    const api = fakeApi({ chat: async () => withoutUsage as ChatOutcome });
+    const { send } = setup(api);
+    const trace = (await send('Hello there, how are you today?')).reply.inspection?.trace;
+    expect(trace?.tokensEstimated).toBe(true);
+    expect(trace?.promptTokens).toBeGreaterThan(0);
+    expect(trace?.completionTokens).toBeGreaterThan(0);
+  });
+
+  it('sends the model the memories it recalled and the earlier turns', async () => {
+    const api = fakeApi({ chat: async () => reply });
+    const { send } = setup(api);
+    await send('I want to move into machine learning within a year.');
+    await send('Which machine learning course should I start with?');
+
+    const second = api.chatCalls[1] as { role: string; content: string }[];
+    expect(second[0]?.content).toContain('- Wants to move into machine learning within a year (goal)');
+    expect(second.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  });
+});
+
+describe('ensureEmbedded', () => {
+  it('re-embeds memories that came from another embedder, and leaves the rest alone', async () => {
+    const embedder = new HashingEmbedder();
+    const base: Memory = {
+      id: 'a',
+      text: 'Is vegetarian',
+      type: 'fact',
+      importance: 0.7,
+      createdAt: 0,
+      recallCount: 0,
+      status: 'active',
+      companionId: 'mira',
+    };
+    const current: Memory = {
+      ...base,
+      id: 'b',
+      embedding: { model: embedder.id, vector: embedder.embedOne('x') },
+    };
+    const other: Memory = { ...base, id: 'c', embedding: { model: 'another-model', vector: [1, 2, 3] } };
+    const replaced: Memory = { ...base, id: 'd', status: 'replaced' };
+
+    const result = await ensureEmbedded(embedder, [base, current, other, replaced]);
+    expect(result.changed.map((m) => m.id)).toEqual(['a', 'c']);
+    expect(result.memories.find((m) => m.id === 'c')?.embedding?.model).toBe(embedder.id);
+    expect(result.memories.find((m) => m.id === 'b')).toBe(current);
+    expect(result.memories.find((m) => m.id === 'd')?.embedding).toBeUndefined();
+  });
+});

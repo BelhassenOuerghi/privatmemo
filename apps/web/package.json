@@ -1,0 +1,18 @@
+{
+  "name": "@privatmemo/web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The PrivatMemo web app: landing page, companions, chat with the Memory Inspector. All user data stays in the browser.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@privatmemo/core": "workspace:*",
+    "idb": "^8.0.4"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.8"
+  }
+}
