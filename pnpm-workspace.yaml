@@ -7,3 +7,5 @@ packages:
 allowBuilds:
   esbuild: true
   workerd: true
+  # A dependency of the ONNX runtime. Its install script only prints a version notice.
+  protobufjs: false

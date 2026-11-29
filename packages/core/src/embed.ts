@@ -3,12 +3,33 @@
  * embedder that runs in the browser; `HashingEmbedder` is the dependency-free
  * fallback that works instantly and offline.
  */
+/**
+ * Similarity cut-offs for one embedder. Cosine values from different embedders are not on
+ * the same scale: 0.3 is a strong match for a sentence model and a weak one for word hashing.
+ */
+export interface SimilarityCalibration {
+  /** A memory less similar to the message than this is not recalled. */
+  minRelevance: number;
+  /** Two statements at least this similar are treated as the same memory. */
+  duplicate: number;
+  /** A memory at least this similar to the message is offered to the extractor as something the message may replace. */
+  related: number;
+}
+
 export interface Embedder {
   /** Stored with every vector so vectors from different embedders are never compared. */
   readonly id: string;
   readonly dim: number;
+  readonly calibration: SimilarityCalibration;
   embed(texts: string[]): Promise<number[][]>;
 }
+
+/** Hand-set values for the hashing embedder. They were chosen by reading examples, not fitted. */
+export const HASHING_CALIBRATION: SimilarityCalibration = {
+  minRelevance: 0.2,
+  duplicate: 0.92,
+  related: 0.2,
+};
 
 const STOPWORDS = new Set([
   'a',
@@ -115,6 +136,7 @@ export function tokenize(text: string): string[] {
 export class HashingEmbedder implements Embedder {
   readonly id: string;
   readonly dim: number;
+  readonly calibration = HASHING_CALIBRATION;
 
   constructor(dim = 384) {
     this.dim = dim;

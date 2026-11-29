@@ -14,8 +14,11 @@ export interface RetrieveOptions {
   /** Maximum number of memories to return. */
   k?: number;
   weights?: ScoreWeights;
-  /** Memories less similar to the query than this are never returned, however recent or important. */
-  minRelevance?: number;
+  /**
+   * Memories less similar to the query than this are never returned, however recent or important.
+   * Required, because the right value depends on the embedder: pass its `calibration.minRelevance`.
+   */
+  minRelevance: number;
   /** Only memories embedded by this model are comparable with the query vector. */
   model?: string;
 }
@@ -29,7 +32,7 @@ export function retrieve(
   memories: readonly Memory[],
   options: RetrieveOptions,
 ): ScoredMemory[] {
-  const { now, k = 4, weights = DEFAULT_WEIGHTS, minRelevance = 0.2, model } = options;
+  const { now, k = 4, weights = DEFAULT_WEIGHTS, minRelevance, model } = options;
   const scored: ScoredMemory[] = [];
 
   for (const memory of memories) {

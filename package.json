@@ -13,6 +13,8 @@
   "scripts": {
     "dev": "pnpm -r --parallel --if-present run dev",
     "build": "pnpm -r --if-present run build",
+    "fetch-model": "pnpm --filter @privatmemo/web run fetch-model",
+    "calibrate": "pnpm --filter @privatmemo/web run calibrate",
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "vitest run",
     "coverage": "vitest run --coverage",

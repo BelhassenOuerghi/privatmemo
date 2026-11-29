@@ -65,8 +65,6 @@ export interface SendResult {
   unavailable?: Extract<ChatOutcome, { kind: 'unavailable' }>;
 }
 
-/** Only memories at least this similar to the message are offered to the extractor as candidates for replacement. */
-const MIN_SIMILARITY_FOR_EXTRACTION = 0.2;
 const MAX_KNOWN_FOR_EXTRACTION = 8;
 
 /** Gives every active memory a vector from the current embedder, re-embedding ones made by another. */
@@ -93,16 +91,24 @@ export async function ensureEmbedded(
  * The known memories that go to the extractor with the message, so it can say
  * "this replaces that". Only memories related to the message are sent: an
  * unrelated memory cannot be contradicted by it, and has no reason to leave
- * the browser.
+ * the browser. How similar counts as related depends on the embedder.
  */
-export function relatedKnown(queryVector: readonly number[], memories: readonly Memory[]): KnownMemory[] {
-  return memories
-    .filter((memory) => memory.status === 'active' && memory.embedding)
-    .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
-    .filter(({ similarity }) => similarity >= MIN_SIMILARITY_FOR_EXTRACTION)
-    .sort((a, b) => b.similarity - a.similarity)
-    .slice(0, MAX_KNOWN_FOR_EXTRACTION)
-    .map(({ memory }) => ({ id: memory.id, text: memory.text }));
+export function relatedKnown(
+  queryVector: readonly number[],
+  memories: readonly Memory[],
+  /** The embedder that made `queryVector`: its id, and how similar it counts as related. */
+  embedder: Pick<Embedder, 'id' | 'calibration'>,
+): KnownMemory[] {
+  return (
+    memories
+      // Vectors from another embedder are not comparable with the query, whatever their length.
+      .filter((memory) => memory.status === 'active' && memory.embedding?.model === embedder.id)
+      .map((memory) => ({ memory, similarity: cosine(queryVector, memory.embedding?.vector ?? []) }))
+      .filter(({ similarity }) => similarity >= embedder.calibration.related)
+      .sort((a, b) => b.similarity - a.similarity)
+      .slice(0, MAX_KNOWN_FOR_EXTRACTION)
+      .map(({ memory }) => ({ id: memory.id, text: memory.text }))
+  );
 }
 
 export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<SendResult> {
@@ -123,7 +129,11 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   // 1. Recall.
   const embedded = await ensureEmbedded(embedder, input.memories);
   const [queryVector = []] = await embedder.embed([text]);
-  const ranked = retrieve(queryVector, embedded.memories, { now: startedAt, model: embedder.id });
+  const ranked = retrieve(queryVector, embedded.memories, {
+    now: startedAt,
+    model: embedder.id,
+    minRelevance: embedder.calibration.minRelevance,
+  });
 
   // 2. Reply.
   const prompt = buildPrompt({
@@ -165,7 +175,9 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
   // says a request was made that may not have been, never the other way round.
   const worthRemembering = salience(text).worthRemembering;
   const known =
-    worthRemembering && outcome.kind === 'reply' ? relatedKnown(queryVector, embedded.memories) : null;
+    worthRemembering && outcome.kind === 'reply'
+      ? relatedKnown(queryVector, embedded.memories, embedder)
+      : null;
   const extractionRequest: Inspection['extractionRequest'] = known && {
     known: known.map((memory) => ({ memoryId: memory.id, text: memory.text })),
     tokens: estimateTokens(text) + known.reduce((sum, memory) => sum + estimateTokens(memory.text), 0),
@@ -227,7 +239,13 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
       const vector = candidateVectors[index];
       return vector ? { ...cand, embedding: { model: embedder.id, vector } } : cand;
     }),
-    { now: startedAt, companionId, messageId: userMessage.id, newId: deps.newId },
+    {
+      now: startedAt,
+      companionId,
+      messageId: userMessage.id,
+      newId: deps.newId,
+      duplicateThreshold: embedder.calibration.duplicate,
+    },
   );
 
   // Recalled memories get their statistics updated, unless this turn replaced them.

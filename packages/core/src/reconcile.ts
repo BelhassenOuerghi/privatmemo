@@ -15,8 +15,11 @@ export interface ReconcileContext {
   messageId?: string;
   /** Injected in tests; defaults to `crypto.randomUUID`. */
   newId?: () => string;
-  /** Cosine similarity above which two statements are treated as the same memory. */
-  duplicateThreshold?: number;
+  /**
+   * Cosine similarity at or above which two statements are treated as the same memory.
+   * Required, because the right value depends on the embedder: pass its `calibration.duplicate`.
+   */
+  duplicateThreshold: number;
 }
 
 export interface ReconcileResult {
@@ -69,7 +72,7 @@ export function reconcile(
   candidates: readonly EmbeddedCandidate[],
   context: ReconcileContext,
 ): ReconcileResult {
-  const { now, companionId, messageId, duplicateThreshold = 0.92 } = context;
+  const { now, companionId, messageId, duplicateThreshold } = context;
   const newId = context.newId ?? (() => crypto.randomUUID());
 
   const memories = existing.map((memory) => ({ ...memory }));

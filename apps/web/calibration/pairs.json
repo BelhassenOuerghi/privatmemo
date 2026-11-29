@@ -1,0 +1,634 @@
+{
+  "about": "Hand-written sentences for setting similarity cut-offs. Small, and written by the project's author: a sanity check, not a benchmark. See REPORT.md.",
+  "memories": {
+    "city": "Lives in Lisbon",
+    "diet": "Is vegetarian",
+    "job": "Works as a physician",
+    "interview": "Is preparing for a machine learning interview",
+    "dog": "Has a golden retriever named Max",
+    "running": "Goes running three times a week",
+    "spanish": "Is learning Spanish",
+    "speaking": "Is afraid of public speaking",
+    "wife": "Is married to Sara",
+    "kids": "Has two children",
+    "scifi": "Enjoys science fiction novels",
+    "python": "Prefers Python over JavaScript",
+    "nights": "Often works night shifts",
+    "coffee": "Drinks too much coffee",
+    "marathon": "Is training for a marathon in April",
+    "peanuts": "Is allergic to peanuts",
+    "guitar": "Plays the guitar in a band",
+    "budget": "Is saving money to buy a house",
+    "sister": "Has a younger sister who lives in Toronto",
+    "thesis": "Is writing a thesis on medical imaging"
+  },
+  "messages": [
+    {
+      "text": "Which city am I based in again?",
+      "relevant": ["city"],
+      "ambiguous": []
+    },
+    {
+      "text": "Do you remember where my home is?",
+      "relevant": ["city"],
+      "ambiguous": ["budget"]
+    },
+    {
+      "text": "Any meat-free ideas for dinner tonight?",
+      "relevant": ["diet"],
+      "ambiguous": ["peanuts"]
+    },
+    {
+      "text": "What does a doctor like me need to know about AI?",
+      "relevant": ["job"],
+      "ambiguous": ["thesis", "interview"]
+    },
+    {
+      "text": "I have a job interview coming up, how should I get ready?",
+      "relevant": ["interview"],
+      "ambiguous": ["job", "speaking"]
+    },
+    {
+      "text": "My dog needs more exercise.",
+      "relevant": ["dog"],
+      "ambiguous": ["running"]
+    },
+    {
+      "text": "Any tips for my morning jog?",
+      "relevant": ["running", "marathon"],
+      "ambiguous": []
+    },
+    {
+      "text": "How do I get better at speaking Spanish?",
+      "relevant": ["spanish"],
+      "ambiguous": ["speaking"]
+    },
+    {
+      "text": "I feel nervous about presenting to a big audience next week.",
+      "relevant": ["speaking"],
+      "ambiguous": ["interview"]
+    },
+    {
+      "text": "What gift should I get my wife for her birthday?",
+      "relevant": ["wife"],
+      "ambiguous": []
+    },
+    {
+      "text": "My kids are driving me crazy today.",
+      "relevant": ["kids"],
+      "ambiguous": []
+    },
+    {
+      "text": "Recommend a book for my commute.",
+      "relevant": ["scifi"],
+      "ambiguous": []
+    },
+    {
+      "text": "Which programming language should I use for this script?",
+      "relevant": ["python"],
+      "ambiguous": []
+    },
+    {
+      "text": "I can't sleep well lately.",
+      "relevant": ["nights", "coffee"],
+      "ambiguous": []
+    },
+    {
+      "text": "Should I have another espresso?",
+      "relevant": ["coffee"],
+      "ambiguous": ["nights"]
+    },
+    {
+      "text": "How long should my long run be this weekend?",
+      "relevant": ["marathon", "running"],
+      "ambiguous": []
+    },
+    {
+      "text": "Is this snack safe for me to eat? It has nuts in it.",
+      "relevant": ["peanuts"],
+      "ambiguous": ["diet"]
+    },
+    {
+      "text": "We have a gig on Saturday and I need to practise.",
+      "relevant": ["guitar"],
+      "ambiguous": []
+    },
+    {
+      "text": "Can I afford a holiday this year?",
+      "relevant": ["budget"],
+      "ambiguous": []
+    },
+    {
+      "text": "I'm visiting my family in Canada next month.",
+      "relevant": ["sister"],
+      "ambiguous": []
+    },
+    {
+      "text": "My supervisor wants the next chapter by Friday.",
+      "relevant": ["thesis"],
+      "ambiguous": []
+    },
+    {
+      "text": "What is the capital of Australia?",
+      "relevant": [],
+      "ambiguous": []
+    },
+    {
+      "text": "Explain how a transformer model works.",
+      "relevant": [],
+      "ambiguous": ["interview", "thesis"]
+    },
+    {
+      "text": "Tell me a joke.",
+      "relevant": [],
+      "ambiguous": []
+    },
+    {
+      "text": "Thanks, that was helpful!",
+      "relevant": [],
+      "ambiguous": []
+    }
+  ],
+  "updates": [
+    {
+      "text": "I moved to Berlin last month.",
+      "replaces": "city",
+      "ambiguous": []
+    },
+    {
+      "text": "I started eating meat again.",
+      "replaces": "diet",
+      "ambiguous": []
+    },
+    {
+      "text": "I quit the hospital, I'm teaching now.",
+      "replaces": "job",
+      "ambiguous": ["nights"]
+    },
+    {
+      "text": "The interview went well, I got the offer!",
+      "replaces": "interview",
+      "ambiguous": []
+    },
+    {
+      "text": "Sadly my dog Max passed away.",
+      "replaces": "dog",
+      "ambiguous": []
+    },
+    {
+      "text": "I had to stop running because of my knee.",
+      "replaces": "running",
+      "ambiguous": ["marathon"]
+    },
+    {
+      "text": "I gave up on Spanish and switched to Italian.",
+      "replaces": "spanish",
+      "ambiguous": []
+    },
+    {
+      "text": "I gave my first conference talk and it felt great.",
+      "replaces": "speaking",
+      "ambiguous": []
+    },
+    {
+      "text": "Sara and I got divorced.",
+      "replaces": "wife",
+      "ambiguous": []
+    },
+    {
+      "text": "We just had our third child.",
+      "replaces": "kids",
+      "ambiguous": []
+    },
+    {
+      "text": "I've gone off sci-fi, I only read history now.",
+      "replaces": "scifi",
+      "ambiguous": []
+    },
+    {
+      "text": "These days I write everything in Rust.",
+      "replaces": "python",
+      "ambiguous": []
+    },
+    {
+      "text": "I finally switched to day shifts.",
+      "replaces": "nights",
+      "ambiguous": []
+    },
+    {
+      "text": "I stopped drinking coffee completely.",
+      "replaces": "coffee",
+      "ambiguous": []
+    },
+    {
+      "text": "I had to cancel the marathon.",
+      "replaces": "marathon",
+      "ambiguous": ["running"]
+    },
+    {
+      "text": "Turns out I'm not allergic to peanuts after all.",
+      "replaces": "peanuts",
+      "ambiguous": []
+    },
+    {
+      "text": "I left the band.",
+      "replaces": "guitar",
+      "ambiguous": []
+    },
+    {
+      "text": "We bought the house!",
+      "replaces": "budget",
+      "ambiguous": ["city"]
+    },
+    {
+      "text": "My sister moved back from Toronto.",
+      "replaces": "sister",
+      "ambiguous": []
+    },
+    {
+      "text": "I submitted my thesis yesterday.",
+      "replaces": "thesis",
+      "ambiguous": []
+    }
+  ],
+  "statements": [
+    {
+      "a": "Lives in Lisbon",
+      "b": "Is based in Lisbon",
+      "kind": "same"
+    },
+    {
+      "a": "Lives in Lisbon",
+      "b": "Lives in Lisbon, Portugal",
+      "kind": "same"
+    },
+    {
+      "a": "Works as a physician",
+      "b": "Is a doctor",
+      "kind": "same"
+    },
+    {
+      "a": "Has a golden retriever named Max",
+      "b": "Owns a golden retriever called Max",
+      "kind": "same"
+    },
+    {
+      "a": "Is learning Spanish",
+      "b": "Is studying Spanish",
+      "kind": "same"
+    },
+    {
+      "a": "Has two children",
+      "b": "Has two kids",
+      "kind": "same"
+    },
+    {
+      "a": "Enjoys science fiction novels",
+      "b": "Likes reading sci-fi books",
+      "kind": "same"
+    },
+    {
+      "a": "Is allergic to peanuts",
+      "b": "Has a peanut allergy",
+      "kind": "same"
+    },
+    {
+      "a": "Goes running three times a week",
+      "b": "Runs three times per week",
+      "kind": "same"
+    },
+    {
+      "a": "Is afraid of public speaking",
+      "b": "Has a fear of speaking in public",
+      "kind": "same"
+    },
+    {
+      "a": "Is married to Sara",
+      "b": "Sara is their wife",
+      "kind": "same"
+    },
+    {
+      "a": "Is saving money to buy a house",
+      "b": "Is saving up for a house",
+      "kind": "same"
+    },
+    {
+      "a": "Often works night shifts",
+      "b": "Frequently works at night",
+      "kind": "same"
+    },
+    {
+      "a": "Plays the guitar in a band",
+      "b": "Is the guitarist in a band",
+      "kind": "same"
+    },
+    {
+      "a": "Is vegetarian",
+      "b": "Follows a vegetarian diet",
+      "kind": "same"
+    },
+    {
+      "a": "Lives in Lisbon",
+      "b": "Lives in Berlin",
+      "kind": "different"
+    },
+    {
+      "a": "Lives in Lisbon",
+      "b": "Was born in Lisbon",
+      "kind": "different"
+    },
+    {
+      "a": "Is learning Spanish",
+      "b": "Is learning Portuguese",
+      "kind": "different"
+    },
+    {
+      "a": "Has two children",
+      "b": "Has two cats",
+      "kind": "different"
+    },
+    {
+      "a": "Works as a physician",
+      "b": "Works as a nurse",
+      "kind": "different"
+    },
+    {
+      "a": "Is allergic to peanuts",
+      "b": "Is allergic to shellfish",
+      "kind": "different"
+    },
+    {
+      "a": "Enjoys science fiction novels",
+      "b": "Enjoys science fiction films",
+      "kind": "different"
+    },
+    {
+      "a": "Is training for a marathon in April",
+      "b": "Ran a marathon last April",
+      "kind": "different"
+    },
+    {
+      "a": "Has a golden retriever named Max",
+      "b": "Has a brother named Max",
+      "kind": "different"
+    },
+    {
+      "a": "Prefers Python over JavaScript",
+      "b": "Prefers JavaScript over Python",
+      "kind": "different",
+      "note": "same words, other order"
+    },
+    {
+      "a": "Is married to Sara",
+      "b": "Is the sister of Sara",
+      "kind": "different"
+    },
+    {
+      "a": "Plays the guitar in a band",
+      "b": "Plays the drums in a band",
+      "kind": "different"
+    },
+    {
+      "a": "Goes running three times a week",
+      "b": "Goes swimming three times a week",
+      "kind": "different"
+    },
+    {
+      "a": "Is saving money to buy a house",
+      "b": "Is saving money to buy a car",
+      "kind": "different"
+    },
+    {
+      "a": "Has a younger sister who lives in Toronto",
+      "b": "Has an older brother who lives in Toronto",
+      "kind": "different"
+    },
+    {
+      "a": "Likes coffee",
+      "b": "Does not like coffee",
+      "kind": "negation"
+    },
+    {
+      "a": "Is vegetarian",
+      "b": "Is not vegetarian",
+      "kind": "negation"
+    },
+    {
+      "a": "Has siblings",
+      "b": "Has no siblings",
+      "kind": "negation"
+    },
+    {
+      "a": "Has a flight at 9am",
+      "b": "Has a flight at 9pm",
+      "kind": "different",
+      "note": "a time"
+    },
+    {
+      "a": "Has a meeting on Monday",
+      "b": "Has a meeting on Tuesday",
+      "kind": "different",
+      "note": "a day"
+    },
+    {
+      "a": "Prefers tea in the morning",
+      "b": "Prefers tea in the evening",
+      "kind": "different",
+      "note": "a time"
+    },
+    {
+      "a": "Goes running three times a week",
+      "b": "Goes running four times a week",
+      "kind": "different",
+      "note": "a count"
+    },
+    {
+      "a": "Has two children",
+      "b": "Has three children",
+      "kind": "different",
+      "note": "a count"
+    },
+    {
+      "a": "Was born in 1990",
+      "b": "Was born in 1991",
+      "kind": "different",
+      "note": "a year"
+    },
+    {
+      "a": "Is comfortable with public speaking",
+      "b": "Is uncomfortable with public speaking",
+      "kind": "different",
+      "note": "a prefix that denies"
+    },
+    {
+      "a": "Is happy with the new job",
+      "b": "Is unhappy with the new job",
+      "kind": "different",
+      "note": "a prefix that denies"
+    },
+    {
+      "a": "Likes spicy food",
+      "b": "Dislikes spicy food",
+      "kind": "different",
+      "note": "a prefix that denies"
+    }
+  ],
+  "languages": {
+    "about": "Six memories and four messages that have nothing to do with any of them, in several languages. Every pair should score low. Translations by the project's author.",
+    "sets": [
+      {
+        "language": "English",
+        "memories": [
+          "Lives in Lisbon",
+          "Is vegetarian",
+          "Works as a physician",
+          "Has two children",
+          "Is learning Spanish",
+          "Plays the guitar in a band"
+        ],
+        "messages": [
+          "What is the capital of Australia?",
+          "Tell me a joke.",
+          "How do I fix a flat bicycle tyre?",
+          "Which film won the most Oscars?"
+        ]
+      },
+      {
+        "language": "German",
+        "memories": [
+          "Wohnt in Lissabon",
+          "Ist Vegetarier",
+          "Arbeitet als Arzt",
+          "Hat zwei Kinder",
+          "Lernt Spanisch",
+          "Spielt Gitarre in einer Band"
+        ],
+        "messages": [
+          "Was ist die Hauptstadt von Australien?",
+          "Erzähl mir einen Witz.",
+          "Wie repariere ich einen platten Fahrradreifen?",
+          "Welcher Film hat die meisten Oscars gewonnen?"
+        ]
+      },
+      {
+        "language": "French",
+        "memories": [
+          "Habite à Lisbonne",
+          "Est végétarien",
+          "Travaille comme médecin",
+          "A deux enfants",
+          "Apprend l'espagnol",
+          "Joue de la guitare dans un groupe"
+        ],
+        "messages": [
+          "Quelle est la capitale de l'Australie ?",
+          "Raconte-moi une blague.",
+          "Comment réparer un pneu de vélo crevé ?",
+          "Quel film a remporté le plus d'Oscars ?"
+        ]
+      },
+      {
+        "language": "Portuguese",
+        "memories": [
+          "Mora em Lisboa",
+          "É vegetariano",
+          "Trabalha como médico",
+          "Tem dois filhos",
+          "Está a aprender espanhol",
+          "Toca guitarra numa banda"
+        ],
+        "messages": [
+          "Qual é a capital da Austrália?",
+          "Conta-me uma piada.",
+          "Como conserto um pneu de bicicleta furado?",
+          "Que filme ganhou mais Óscares?"
+        ]
+      },
+      {
+        "language": "Russian",
+        "memories": [
+          "Живёт в Лиссабоне",
+          "Вегетарианец",
+          "Работает врачом",
+          "Имеет двоих детей",
+          "Учит испанский",
+          "Играет на гитаре в группе"
+        ],
+        "messages": [
+          "Какая столица Австралии?",
+          "Расскажи мне анекдот.",
+          "Как починить проколотую велосипедную шину?",
+          "Какой фильм получил больше всего «Оскаров»?"
+        ]
+      },
+      {
+        "language": "Arabic",
+        "memories": [
+          "يعيش في لشبونة",
+          "نباتي",
+          "يعمل طبيباً",
+          "لديه طفلان",
+          "يتعلم الإسبانية",
+          "يعزف على الغيتار في فرقة"
+        ],
+        "messages": [
+          "ما هي عاصمة أستراليا؟",
+          "أخبرني نكتة.",
+          "كيف أصلح إطار دراجة مثقوب؟",
+          "أي فيلم فاز بأكبر عدد من جوائز الأوسكار؟"
+        ]
+      },
+      {
+        "language": "Japanese",
+        "memories": [
+          "リスボンに住んでいる",
+          "ベジタリアンである",
+          "医師として働いている",
+          "子供が二人いる",
+          "スペイン語を勉強している",
+          "バンドでギターを弾いている"
+        ],
+        "messages": [
+          "オーストラリアの首都はどこですか？",
+          "冗談を言ってください。",
+          "自転車のパンクはどうやって直しますか？",
+          "アカデミー賞を最も多く受賞した映画は何ですか？"
+        ]
+      }
+    ],
+    "acrossLanguages": {
+      "about": "A question about where the user lives, asked in another language, against the memory as the app stores it, in English. It should score high and does not.",
+      "memory": "Lives in Lisbon",
+      "questions": [
+        {
+          "language": "English",
+          "text": "Which city do I live in?"
+        },
+        {
+          "language": "German",
+          "text": "In welcher Stadt wohne ich?"
+        },
+        {
+          "language": "French",
+          "text": "Dans quelle ville est-ce que j'habite ?"
+        },
+        {
+          "language": "Portuguese",
+          "text": "Em que cidade é que eu moro?"
+        },
+        {
+          "language": "Russian",
+          "text": "В каком городе я живу?"
+        },
+        {
+          "language": "Arabic",
+          "text": "في أي مدينة أعيش؟"
+        },
+        {
+          "language": "Japanese",
+          "text": "私はどの都市に住んでいますか？"
+        }
+      ]
+    }
+  }
+}

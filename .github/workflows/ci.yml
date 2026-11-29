@@ -40,8 +40,24 @@ jobs:
       - name: Typecheck
         run: pnpm typecheck
 
+      # The sentence-embedding model is not in the repository. It is downloaded once, checked against
+      # the checksums in the manifest, and cached, so the tests that run the real model always run here.
+      - name: Restore the embedding model
+        uses: actions/cache@v6
+        with:
+          path: apps/web/public/models
+          key: embedding-model-${{ hashFiles('apps/web/model.manifest.json') }}
+
+      - name: Fetch the embedding model
+        run: pnpm fetch-model
+
       - name: Test with coverage
         run: pnpm coverage
+
+      # The calibration report is generated from the labelled sentences and the model. Regenerating it
+      # here means the committed report can never drift from what the code, the data and the model give.
+      - name: Check that the calibration report is up to date
+        run: pnpm calibrate && git diff --exit-code -- apps/web/calibration/REPORT.md
 
       - name: Build
         run: pnpm build
