@@ -187,6 +187,29 @@ say(
   ),
 );
 
+const found = (subject: Subject, direct: boolean) => {
+  const relevant = recallOf(subject).filter((pair) => pair.positive && pair.direct === direct);
+  return `${relevant.filter((pair) => pair.score >= subject.configured.minRelevance).length} of ${relevant.length}`;
+};
+say(
+  'The messages are of two kinds, and the embedders differ most on the first:',
+  table(
+    ['Kind of message', 'Example', ...subjects.map((subject) => `${subject.label}: relevant memories found`)],
+    [
+      [
+        'About something a memory bears on',
+        '"Any tips for my morning jog?" for "Goes running three times a week"',
+        ...subjects.map((subject) => found(subject, false)),
+      ],
+      [
+        'Asks for the memory itself',
+        '"What am I allergic to?" for "Is allergic to peanuts"',
+        ...subjects.map((subject) => found(subject, true)),
+      ],
+    ],
+  ),
+);
+
 const bestF1 = Math.max(...RELEVANCE_GRID.map((threshold) => quality(recallOf(sentence), threshold).f1));
 const band = RELEVANCE_GRID.filter(
   (threshold) => bestF1 - quality(recallOf(sentence), threshold).f1 <= F1_TOLERANCE,
@@ -204,6 +227,15 @@ say(
     ? 'None.'
     : missed.map((pair) => `- ${f3(pair.score)}: "${pair.message}" and "${pair.memory}"`).join('\n'),
   'Most of these need a step of reasoning that sentence similarity does not make: the message and the memory are about the same thing without saying similar things.',
+);
+const wronglyRecalled = recallOf(sentence)
+  .filter((pair) => !pair.positive && pair.score >= sentence.configured.minRelevance)
+  .sort((a, b) => b.score - a.score);
+say(
+  `Irrelevant memories the sentence model recalls at ${f2(sentence.configured.minRelevance)}:`,
+  wronglyRecalled.length === 0
+    ? 'None.'
+    : wronglyRecalled.map((pair) => `- ${f3(pair.score)}: "${pair.message}" and "${pair.memory}"`).join('\n'),
 );
 
 const asIrrelevant = quality(

@@ -147,6 +147,78 @@
       "text": "Thanks, that was helpful!",
       "relevant": [],
       "ambiguous": []
+    },
+    {
+      "text": "Where do I live?",
+      "relevant": ["city"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What do I do for work?",
+      "relevant": ["job"],
+      "ambiguous": ["nights"],
+      "kind": "direct question"
+    },
+    {
+      "text": "Do I have kids?",
+      "relevant": ["kids"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What am I allergic to?",
+      "relevant": ["peanuts"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What language am I learning?",
+      "relevant": ["spanish"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "Am I married?",
+      "relevant": ["wife"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "Do I have a pet?",
+      "relevant": ["dog"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What instrument do I play?",
+      "relevant": ["guitar"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What am I training for?",
+      "relevant": ["marathon"],
+      "ambiguous": ["interview", "running"],
+      "kind": "direct question"
+    },
+    {
+      "text": "What kind of books do I like?",
+      "relevant": ["scifi"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What am I saving for?",
+      "relevant": ["budget"],
+      "ambiguous": [],
+      "kind": "direct question"
+    },
+    {
+      "text": "What is my thesis about?",
+      "relevant": ["thesis"],
+      "ambiguous": [],
+      "kind": "direct question"
     }
   ],
   "updates": [

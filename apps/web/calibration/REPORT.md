@@ -6,7 +6,7 @@ The memory engine makes three decisions with a similarity score: whether a memor
 
 ## Read this first
 
-- The sentences are hand-written by the project's author: 20 memories, 25 messages, 20 messages that change something known, and 42 pairs of statements. That is enough to see where a cut-off cannot be and roughly where it can. It is not a benchmark.
+- The sentences are hand-written by the project's author: 20 memories, 37 messages, 20 messages that change something known, and 42 pairs of statements. That is enough to see where a cut-off cannot be and roughly where it can. It is not a benchmark.
 - The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic. Each section says how much its choice moves when single examples are left out.
 - **English only.** The model is an English model and every labelled sentence is English. Section 4 shows what happens in other languages: the cut-offs do not hold there.
 - The messages were written to share few words with the memory they refer to, because that is the case a sentence model exists for. Word hashing is at a disadvantage here by design, and the comparison shows that the model does what it is for, not how much better it is in general.
@@ -24,35 +24,42 @@ The memory engine makes three decisions with a similarity score: whether a memor
 
 ## 1. Recall: is this memory relevant to this message?
 
-Every message is scored against every memory. 24 pairs are labelled relevant and 463 irrelevant. 13 pairs could be argued either way; they are left out of the rule and shown at the end of this section.
+Every message is scored against every memory. 36 pairs are labelled relevant and 688 irrelevant. 16 pairs could be argued either way; they are left out of the rule and shown at the end of this section.
 
 **Rule:** on a 0.05 grid, of the cut-offs whose F1 is within 0.02 of the best, the highest. The set is too small to tell such F1 values apart, and between equally good cut-offs it is better to leave a memory out than to send a wrong one to a model provider.
 
 | Embedder       | Relevant: min | median | Irrelevant: median | 95th pct | max   |
 | -------------- | ------------- | ------ | ------------------ | -------- | ----- |
-| Word hashing   | -0.093        | 0.000  | 0.000              | 0.074    | 0.299 |
-| Sentence model | 0.181         | 0.379  | 0.045              | 0.155    | 0.266 |
+| Word hashing   | -0.093        | 0.017  | 0.000              | 0.088    | 0.391 |
+| Sentence model | 0.181         | 0.393  | 0.045              | 0.162    | 0.326 |
 
 | Cut-off | Word hashing: recall | precision | F1   | Sentence model: recall | precision | F1   |
 | ------- | -------------------- | --------- | ---- | ---------------------- | --------- | ---- |
-| 0.10    | 0.08                 | 0.11      | 0.10 | 1.00                   | 0.19      | 0.32 |
-| 0.15    | 0.08                 | 0.14      | 0.11 | 1.00                   | 0.48      | 0.65 |
-| 0.20    | 0.08                 | 0.29      | 0.13 | 0.92                   | 0.81      | 0.86 |
-| 0.25    | 0.04                 | 0.25      | 0.07 | 0.83                   | 0.91      | 0.87 |
-| 0.30    | 0.04                 | 1.00      | 0.08 | 0.75                   | 1.00      | 0.86 |
-| 0.35    | 0.04                 | 1.00      | 0.08 | 0.63                   | 1.00      | 0.77 |
-| 0.40    | 0.00                 | 1.00      | 0.00 | 0.33                   | 1.00      | 0.50 |
-| 0.45    | 0.00                 | 1.00      | 0.00 | 0.25                   | 1.00      | 0.40 |
-| 0.50    | 0.00                 | 1.00      | 0.00 | 0.13                   | 1.00      | 0.22 |
-| 0.55    | 0.00                 | 1.00      | 0.00 | 0.13                   | 1.00      | 0.22 |
-| 0.60    | 0.00                 | 1.00      | 0.00 | 0.00                   | 1.00      | 0.00 |
+| 0.10    | 0.33                 | 0.29      | 0.31 | 1.00                   | 0.19      | 0.32 |
+| 0.15    | 0.33                 | 0.34      | 0.34 | 1.00                   | 0.44      | 0.61 |
+| 0.20    | 0.33                 | 0.43      | 0.38 | 0.94                   | 0.77      | 0.85 |
+| 0.25    | 0.28                 | 0.48      | 0.35 | 0.86                   | 0.89      | 0.87 |
+| 0.30    | 0.22                 | 0.89      | 0.36 | 0.78                   | 0.97      | 0.86 |
+| 0.35    | 0.22                 | 0.89      | 0.36 | 0.69                   | 1.00      | 0.82 |
+| 0.40    | 0.17                 | 1.00      | 0.29 | 0.42                   | 1.00      | 0.59 |
+| 0.45    | 0.08                 | 1.00      | 0.15 | 0.33                   | 1.00      | 0.50 |
+| 0.50    | 0.06                 | 1.00      | 0.11 | 0.22                   | 1.00      | 0.36 |
+| 0.55    | 0.03                 | 1.00      | 0.05 | 0.17                   | 1.00      | 0.29 |
+| 0.60    | 0.03                 | 1.00      | 0.05 | 0.06                   | 1.00      | 0.11 |
 
 | Embedder       | Rule picks | In the code | Recall there | Precision there | Wrongly recalled |
 | -------------- | ---------- | ----------- | ------------ | --------------- | ---------------- |
-| Word hashing   | 0.20       | 0.20        | 0.08         | 0.29            | 5                |
-| Sentence model | 0.30       | 0.30        | 0.75         | 1.00            | 0                |
+| Word hashing   | 0.35       | 0.20        | 0.33         | 0.43            | 16               |
+| Sentence model | 0.30       | 0.30        | 0.78         | 0.97            | 1                |
 
-**How firm is this?** For the sentence model, every cut-off from 0.20 to 0.30 is within the tolerance; the rule takes the top of that band. With each message left out in turn, the rule picks 0.30 in 23 of 25, 0.25 in 2 of 25. What the data supports is the band, not a point in it.
+The messages are of two kinds, and the embedders differ most on the first:
+
+| Kind of message                   | Example                                                              | Word hashing: relevant memories found | Sentence model: relevant memories found |
+| --------------------------------- | -------------------------------------------------------------------- | ------------------------------------- | --------------------------------------- |
+| About something a memory bears on | "Any tips for my morning jog?" for "Goes running three times a week" | 2 of 24                               | 18 of 24                                |
+| Asks for the memory itself        | "What am I allergic to?" for "Is allergic to peanuts"                | 10 of 12                              | 10 of 12                                |
+
+**How firm is this?** For the sentence model, every cut-off from 0.25 to 0.30 is within the tolerance; the rule takes the top of that band. With each message left out in turn, the rule picks 0.30 in 35 of 37, 0.25 in 2 of 37. What the data supports is the band, not a point in it.
 
 Relevant memories the sentence model misses at 0.30:
 
@@ -60,15 +67,23 @@ Relevant memories the sentence model misses at 0.30:
 - 0.190: "Do you remember where my home is?" and "Lives in Lisbon"
 - 0.223: "My supervisor wants the next chapter by Friday." and "Is writing a thesis on medical imaging"
 - 0.230: "We have a gig on Saturday and I need to practise." and "Plays the guitar in a band"
+- 0.240: "What am I training for?" and "Is training for a marathon in April"
+- 0.253: "Where do I live?" and "Lives in Lisbon"
 - 0.272: "Can I afford a holiday this year?" and "Is saving money to buy a house"
 - 0.287: "My kids are driving me crazy today." and "Has two children"
 
 Most of these need a step of reasoning that sentence similarity does not make: the message and the memory are about the same thing without saying similar things.
 
+Irrelevant memories the sentence model recalls at 0.30:
+
+- 0.326: "What am I training for?" and "Works as a physician"
+
 **The pairs that were left out.** Whether these count as relevant is a matter of opinion, which is why no rule uses them. They still change the picture:
 
 | Message                                                      | Memory                                        | Word hashing | Sentence model |
 | ------------------------------------------------------------ | --------------------------------------------- | ------------ | -------------- |
+| What am I training for?                                      | Is preparing for a machine learning interview | 0.000        | 0.423          |
+| What do I do for work?                                       | Often works night shifts                      | 0.340        | 0.420          |
 | What does a doctor like me need to know about AI?            | Is preparing for a machine learning interview | 0.012        | 0.369          |
 | What does a doctor like me need to know about AI?            | Is writing a thesis on medical imaging        | 0.000        | 0.364          |
 | Is this snack safe for me to eat? It has nuts in it.         | Is vegetarian                                 | 0.106        | 0.345          |
@@ -77,13 +92,14 @@ Most of these need a step of reasoning that sentence similarity does not make: t
 | I feel nervous about presenting to a big audience next week. | Is preparing for a machine learning interview | 0.084        | 0.280          |
 | Do you remember where my home is?                            | Is saving money to buy a house                | 0.019        | 0.279          |
 | I have a job interview coming up, how should I get ready?    | Is afraid of public speaking                  | -0.083       | 0.195          |
+| What am I training for?                                      | Goes running three times a week               | 0.000        | 0.176          |
 | Any meat-free ideas for dinner tonight?                      | Is allergic to peanuts                        | -0.058       | 0.116          |
 | Should I have another espresso?                              | Often works night shifts                      | 0.069        | 0.109          |
 | Explain how a transformer model works.                       | Is writing a thesis on medical imaging        | 0.000        | 0.058          |
 | I have a job interview coming up, how should I get ready?    | Works as a physician                          | 0.000        | 0.042          |
 | Explain how a transformer model works.                       | Is preparing for a machine learning interview | 0.031        | 0.009          |
 
-At 0.30 the sentence model recalls 5 of these 13. Counted as irrelevant, its precision there is 0.78 with 5 wrongly recalled, not 1.00. Counted as relevant, its recall is 0.62.
+At 0.30 the sentence model recalls 7 of these 16. Counted as irrelevant, its precision there is 0.78 with 8 wrongly recalled, not 0.97. Counted as relevant, its recall is 0.67.
 
 ## 2. Related: could this message replace this memory?
 
