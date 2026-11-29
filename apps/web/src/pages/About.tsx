@@ -79,7 +79,8 @@ export function About() {
           The sentence model is all-MiniLM-L6-v2, about 36 MiB with its runtime. It is downloaded once from
           this site itself, checked against a pinned checksum, and then runs on your device. Finding memories
           by meaning connects "What should a doctor like me read?" with "Works as a physician", which matching
-          words cannot. Without the model the app works the same way and matches words and spelling instead.
+          words cannot. The model reads English: a message in another script is matched by words instead, and
+          so is every message when the model is not available.
         </p>
       </div>
 

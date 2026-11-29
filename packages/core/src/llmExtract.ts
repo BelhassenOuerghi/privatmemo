@@ -29,6 +29,7 @@ export function buildExtractionMessages(message: string, known: readonly KnownMe
     '',
     'Rules:',
     '- "text": one short statement without "I" or "the user", for example "Works as a data analyst".',
+    '- Write "text" in English, whatever language the message is in.',
     '- "importance": a number from 0 to 1.',
     '- "attribute": only for things a person has one of (name, age, location, occupation, employer). Otherwise leave it out.',
     '- "replaces": the id of a known memory that this message contradicts or updates. Otherwise leave it out.',

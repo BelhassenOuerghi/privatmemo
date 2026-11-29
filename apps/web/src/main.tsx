@@ -9,6 +9,7 @@ import { App } from './App';
 import { createEmbedderSwitch } from './embedding/embedderSwitch';
 import { SENTENCE_MODEL } from './embedding/model';
 import type { WorkerResponse } from './embedding/protocol';
+import { readableByModel } from './embedding/readable';
 import { type EmbeddingPort, loadWorkerEmbedder } from './embedding/workerEmbedder';
 import { createApiClient } from './lib/api';
 import { AppProvider, type Services } from './state';
@@ -39,11 +40,10 @@ const noModel = whyNoModel();
 const services: Services = {
   store: new IdbStore(),
   api: createApiClient(),
-  embedders: createEmbedderSwitch(
-    new HashingEmbedder(),
-    noModel ? null : loadSentenceModel,
-    noModel ?? undefined,
-  ),
+  embedders: createEmbedderSwitch(new HashingEmbedder(), noModel ? null : loadSentenceModel, {
+    ...(noModel ? { unavailable: noModel } : {}),
+    reads: readableByModel,
+  }),
 };
 
 const container = document.getElementById('root');

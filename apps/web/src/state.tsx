@@ -195,7 +195,7 @@ export function AppProvider({
             store,
             api,
             // Taken once: the model may finish loading, or stop, while this turn is running.
-            embedder: embedders.current(),
+            embedder: embedders.forMessage(text),
             fallbackEmbedder: embedders.fallback,
             now: clock,
             newId: () => crypto.randomUUID(),

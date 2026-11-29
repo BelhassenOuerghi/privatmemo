@@ -13,8 +13,11 @@ export interface RecallState {
  * or stops working later, the app stays on (or returns to) word matching.
  */
 export interface EmbedderSwitch {
-  /** The embedder for the next turn. Take it once per turn: it can change between turns. */
-  current(): Embedder;
+  /**
+   * The embedder for a turn that starts with this message. Take it once per turn: it can change
+   * between turns. It is the sentence model only when the model is running and can read the message.
+   */
+  forMessage(text: string): Embedder;
   /** Always available. A turn falls back to it if the current embedder fails part-way. */
   readonly fallback: Embedder;
   state(): RecallState;
@@ -27,8 +30,13 @@ export function createEmbedderSwitch(
   fallback: Embedder,
   /** Loads the sentence model. Null when it should not be loaded at all, with the reason in `unavailable`. */
   load: (() => Promise<Embedder>) | null,
-  unavailable: RecallState['reason'] = 'unsupported',
+  options: {
+    unavailable?: RecallState['reason'];
+    /** Whether the sentence model can read a text. A message it cannot read is matched by words. */
+    reads?: (text: string) => boolean;
+  } = {},
 ): EmbedderSwitch {
+  const { unavailable = 'unsupported', reads = () => true } = options;
   let active: Embedder = fallback;
   let state: RecallState = load ? { mode: 'word-matching' } : { mode: 'word-matching', reason: unavailable };
   let started = false;
@@ -58,7 +66,7 @@ export function createEmbedderSwitch(
 
   return {
     fallback,
-    current: () => active,
+    forMessage: (text) => (active === fallback || reads(text) ? active : fallback),
     state: () => state,
     subscribe(listener) {
       listeners.add(listener);

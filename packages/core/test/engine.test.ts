@@ -264,6 +264,8 @@ describe('LLM extraction', () => {
       { id: 'm1', text: 'Lives in Lisbon' },
     ]);
     expect(system?.content).toContain('[m1] Lives in Lisbon');
+    // Stored statements are kept in English, which is the language recall by meaning can read.
+    expect(system?.content).toContain('in English, whatever language the message is in');
     expect(user).toEqual({ role: 'user', content: 'I moved to Berlin' });
   });
 
