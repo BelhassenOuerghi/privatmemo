@@ -23,14 +23,17 @@ const LIMITS = {
   messageText: 20_000,
 } as const;
 
+/** A time in milliseconds that a Date can hold: a whole number, not negative, not beyond the year 275760. */
+const timestamp = z.number().int().nonnegative().max(8_640_000_000_000_000);
+
 const memorySchema = z.object({
   id: z.string().min(1).max(100),
   text: z.string().min(1).max(LIMITS.memoryText),
   type: z.enum(MEMORY_TYPES),
   attribute: z.string().max(80).optional(),
   importance: z.number().min(0).max(1),
-  createdAt: z.number().nonnegative(),
-  lastRecalledAt: z.number().nonnegative().optional(),
+  createdAt: timestamp,
+  lastRecalledAt: timestamp.optional(),
   recallCount: z.number().int().nonnegative(),
   status: z.enum(['active', 'replaced']),
   replacedBy: z.string().max(100).optional(),
@@ -52,7 +55,7 @@ const messageSchema = z.object({
   companionId: z.string().min(1).max(100),
   role: z.enum(['user', 'assistant']),
   text: z.string().max(LIMITS.messageText),
-  createdAt: z.number().nonnegative(),
+  createdAt: timestamp,
 });
 
 export const exportSchema = z.object({
