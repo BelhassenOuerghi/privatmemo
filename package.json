@@ -1,0 +1,29 @@
+{
+  "name": "privatmemo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI companions whose memory stays with you: visible, editable, exportable and measured.",
+  "license": "MIT",
+  "author": "Belhassen Ouerghi",
+  "type": "module",
+  "packageManager": "pnpm@11.2.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel --if-present run dev",
+    "build": "pnpm -r --if-present run build",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "vitest run",
+    "coverage": "vitest run --coverage",
+    "lint": "biome ci .",
+    "format": "biome check --write .",
+    "check": "pnpm lint && pnpm typecheck && pnpm coverage && pnpm build"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
