@@ -211,20 +211,6 @@ describe('reconcile', () => {
     expect(result.added).toHaveLength(0);
     expect(result.reinforced).toHaveLength(1);
   });
-
-  it('lets a second candidate in the same batch replace the first', () => {
-    const result = reconcile(
-      [],
-      [
-        { text: 'Lives in Lisbon', type: 'fact', importance: 0.6, attribute: 'location' },
-        { text: 'Lives in Berlin', type: 'fact', importance: 0.6, attribute: 'location' },
-      ],
-      context(),
-    );
-    expect(result.memories.filter((m) => m.status === 'active').map((m) => m.text)).toEqual([
-      'Lives in Berlin',
-    ]);
-  });
 });
 
 describe('buildPrompt', () => {

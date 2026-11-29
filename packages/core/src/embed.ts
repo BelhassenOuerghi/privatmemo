@@ -74,8 +74,6 @@ const STOPWORDS = new Set([
   'about',
   'again',
   'just',
-  'not',
-  'no',
   'yes',
 ]);
 
@@ -99,7 +97,12 @@ function stem(word: string): string {
 }
 
 export function tokenize(text: string): string[] {
-  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  // "doesn't" becomes "does not", so the negation survives as its own token.
+  const words =
+    text
+      .toLowerCase()
+      .replace(/n't\b/g, ' not')
+      .match(/[\p{L}\p{N}]+/gu) ?? [];
   return words.filter((word) => !STOPWORDS.has(word)).map(stem);
 }
 
@@ -128,8 +131,9 @@ export class HashingEmbedder implements Embedder {
     const add = (feature: string, weight: number) => {
       const hash = fnv1a(feature);
       const index = hash % this.dim;
-      // A second, independent bit decides the sign, which keeps collisions from only ever adding up.
-      const sign = (fnv1a(`#${feature}`) & 1) === 0 ? 1 : -1;
+      // The sign comes from a high bit of a second hash. The lowest bit will not do: in FNV-1a it is tied to
+      // the parity of the bucket index, so colliding features would always add up instead of cancelling.
+      const sign = ((fnv1a(`#${feature}`) >>> 16) & 1) === 0 ? 1 : -1;
       vector[index] = (vector[index] ?? 0) + sign * weight;
     };
 
