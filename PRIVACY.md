@@ -58,4 +58,4 @@ The site sends a Content-Security-Policy with `connect-src 'self'`. Your browser
 - Browsers can clear a site's storage, for example when the device is low on space or after a long time without a visit. Download your memory if it matters to you.
 - Anyone with access to your browser profile can read what is stored there.
 - The export file is plain JSON. Treat it like any other file that contains personal notes.
-- With several tabs of the app open, changes to what is stored take turns and each tab shows what another changed, so erasing in one tab is not undone by a reply being written in another. This relies on two browser features (Web Locks and BroadcastChannel). In a browser without them, tabs are not coordinated and can overwrite each other.
+- With several tabs of the app open, each write to what is stored runs on its own and each tab shows what another changed. Erasing in one tab takes effect at once; a reply that is being written in another tab at that moment is not stored afterwards. This relies on two browser features (Web Locks and BroadcastChannel). In a browser without them, tabs are not coordinated and can overwrite each other.
