@@ -12,6 +12,7 @@ import type { WorkerResponse } from './embedding/protocol';
 import { readableByModel } from './embedding/readable';
 import { type EmbeddingPort, loadWorkerEmbedder } from './embedding/workerEmbedder';
 import { createApiClient } from './lib/api';
+import { browserCoordination } from './lib/coordination';
 import { AppProvider, type Services } from './state';
 import { IdbStore } from './storage/idbStore';
 
@@ -40,6 +41,7 @@ const noModel = whyNoModel();
 const services: Services = {
   store: new IdbStore(),
   api: createApiClient(),
+  coordination: browserCoordination(),
   embedders: createEmbedderSwitch(new HashingEmbedder(), noModel ? null : loadSentenceModel, {
     ...(noModel ? { unavailable: noModel } : {}),
     reads: readableByModel,

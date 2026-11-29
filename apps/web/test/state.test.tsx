@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { monotonicClock } from '../src/lib/clock';
+import { sharedCoordination } from '../src/lib/coordination';
 import { type AppContextValue, AppProvider, useApp } from '../src/state';
 import { type AppData, InMemoryStore } from '../src/storage/store';
 
@@ -59,7 +60,12 @@ async function setup(chat: ApiClient['chat']) {
   let captured: AppContextValue | null = null;
   renderToString(
     <AppProvider
-      services={{ store, api, embedders: createEmbedderSwitch(embedder, null) }}
+      services={{
+        store,
+        api,
+        embedders: createEmbedderSwitch(embedder, null),
+        coordination: sharedCoordination().tab(),
+      }}
       initialData={data}
     >
       <Grab
@@ -229,7 +235,10 @@ describe('how memories are found', () => {
     const api: ApiClient = { chat: async () => reply, extract: async () => [], health: async () => null };
     let captured: AppContextValue | null = null;
     renderToString(
-      <AppProvider services={{ store, api, embedders }} initialData={data}>
+      <AppProvider
+        services={{ store, api, embedders, coordination: sharedCoordination().tab() }}
+        initialData={data}
+      >
         <Grab
           onValue={(value) => {
             captured = value;
@@ -254,5 +263,98 @@ describe('how memories are found', () => {
     expect((await store.load()).memories.every((memory) => memory.embedding?.model === 'model-test')).toBe(
       true,
     );
+  });
+});
+
+describe('two tabs of the same browser', () => {
+  /** Two tabs: each has its own copy of the data in memory, and both write to the same storage. */
+  async function twoTabs(chat: ApiClient['chat']) {
+    const store = new InMemoryStore();
+    const data = initial();
+    await store.replaceAll(data);
+    const browser = sharedCoordination();
+    const api: ApiClient = { chat, extract: async () => [], health: async () => null };
+    const open = () => {
+      let captured: AppContextValue | null = null;
+      renderToString(
+        <AppProvider
+          services={{
+            store,
+            api,
+            embedders: createEmbedderSwitch(embedder, null),
+            coordination: browser.tab(),
+          }}
+          initialData={data}
+        >
+          <Grab
+            onValue={(value) => {
+              captured = value;
+            }}
+          />
+        </AppProvider>,
+      );
+      return captured as unknown as AppContextValue;
+    };
+    return { store, first: open(), second: open() };
+  }
+
+  it('does not let a reply in one tab put back what the other tab erased meanwhile', async () => {
+    let finish: (outcome: ChatOutcome) => void = () => {};
+    const { store, first, second } = await twoTabs(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+
+    const replying = first.send('Do I still live in Lisbon?');
+    await tick();
+    // The other tab erases everything while that reply is still being written.
+    const erasing = second.eraseEverything();
+    await tick();
+    finish(reply);
+    await Promise.all([replying, erasing]);
+
+    expect(await store.load()).toEqual({ profile: null, companions: [], messages: [], memories: [] });
+  });
+
+  it('does not bring back a memory that the other tab has forgotten', async () => {
+    const { store, first, second } = await twoTabs(async () => reply);
+    await second.forget('lisbon');
+    // This tab has not been told yet and still shows the memory. Its next turn must not save it again.
+    await first.send('What is the weather in Lisbon like?');
+
+    const stored = await store.load();
+    expect(stored.memories.map((memory) => memory.id)).not.toContain('lisbon');
+    expect(stored.messages.at(-1)?.inspection?.used).toEqual([]);
+  });
+
+  it('sends nothing when the other tab has erased everything in the meantime', async () => {
+    let calls = 0;
+    const { store, first, second } = await twoTabs(async () => {
+      calls += 1;
+      return reply;
+    });
+    await second.eraseEverything();
+    await first.send('Hello again, it is me.');
+    expect(calls).toBe(0);
+    expect((await store.load()).messages).toEqual([]);
+  });
+
+  it('keeps messages from both tabs in the order they were written, even if the clock stands still', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(1_800_000_000_000);
+    const { store, first, second } = await twoTabs(async () => reply);
+    await first.send('I live in Lisbon.');
+    await second.send('I moved to Berlin last month.');
+    await first.send('And I am vegetarian.');
+
+    const stored = (await store.load()).messages;
+    expect(stored.map((message) => message.text).filter((text) => text !== 'Noted.')).toEqual([
+      'I live in Lisbon.',
+      'I moved to Berlin last month.',
+      'And I am vegetarian.',
+    ]);
+    const stamps = stored.map((message) => message.createdAt);
+    expect(new Set(stamps).size).toBe(stamps.length);
   });
 });
