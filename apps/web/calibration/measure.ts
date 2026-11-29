@@ -5,8 +5,11 @@ import type { Scored } from './analysis';
 export interface Dataset {
   /** Memories as the app stores them, by a short key. */
   memories: Record<string, string>;
-  /** Messages, each with the memories a companion should recall for it. */
-  messages: { text: string; relevant: string[]; ambiguous: string[] }[];
+  /**
+   * Messages, each with the memories a companion should recall for it. Most are about something
+   * a memory bears on without naming it; those marked as a direct question ask for the memory itself.
+   */
+  messages: { text: string; relevant: string[]; ambiguous: string[]; kind?: 'direct question' }[];
   /** Messages that change something known, each with the memory it replaces. */
   updates: { text: string; replaces: string; ambiguous: string[] }[];
   /** Two statements that say the same thing, different things, or the opposite with "not". */
@@ -21,6 +24,8 @@ export interface Dataset {
 export interface MessagePair extends Scored {
   message: string;
   memory: string;
+  /** True when the message asks for the memory itself, as in "Where do I live?". */
+  direct: boolean;
   /** Pairs nobody could label with confidence. They are measured and shown, and left out of every rule. */
   ambiguous: boolean;
 }
@@ -57,7 +62,7 @@ type Embed = (texts: string[]) => Promise<number[][]>;
 async function against(
   embed: Embed,
   memories: Record<string, string>,
-  messages: { text: string; positive: string[]; ambiguous: string[] }[],
+  messages: { text: string; positive: string[]; ambiguous: string[]; direct?: boolean }[],
 ): Promise<MessagePair[]> {
   const keys = Object.keys(memories);
   const memoryVectors = await embed(keys.map((key) => memories[key] as string));
@@ -68,6 +73,7 @@ async function against(
       return {
         message: message.text,
         memory: memories[key] as string,
+        direct: message.direct === true,
         positive,
         ambiguous: !positive && message.ambiguous.includes(key),
         score: cosine(messageVectors[m] ?? [], memoryVectors[k] ?? []),
@@ -84,6 +90,7 @@ export async function measure(embed: Embed, data: Dataset): Promise<Measured> {
       text: message.text,
       positive: message.relevant,
       ambiguous: message.ambiguous,
+      direct: message.kind === 'direct question',
     })),
   );
   const related = await against(

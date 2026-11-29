@@ -120,6 +120,7 @@ describe('the rules that choose the cut-offs', () => {
     const messagePair = (message: string, score: number, positive: boolean): MessagePair => ({
       message,
       memory: 'm',
+      direct: false,
       score,
       positive,
       ambiguous: false,
@@ -139,8 +140,8 @@ describe('the rules that choose the cut-offs', () => {
 
   it('leaves pairs that could not be labelled out of every rule', () => {
     const pairs: MessagePair[] = [
-      { message: 'a', memory: 'm', score: 0.5, positive: true, ambiguous: false },
-      { message: 'a', memory: 'n', score: 0.4, positive: false, ambiguous: true },
+      { message: 'a', memory: 'm', direct: false, score: 0.5, positive: true, ambiguous: false },
+      { message: 'a', memory: 'n', direct: false, score: 0.4, positive: false, ambiguous: true },
     ];
     expect(labelled(pairs)).toHaveLength(1);
   });

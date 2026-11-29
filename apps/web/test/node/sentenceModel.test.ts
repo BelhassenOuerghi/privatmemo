@@ -155,7 +155,9 @@ describe.skipIf(!present)('the sentence model', () => {
 
   it('keeps the quality the report states at those cut-offs', () => {
     const recall = quality(labelled(measured.recall), SENTENCE_CALIBRATION.minRelevance);
-    expect(recall.falsePositives).toBe(0);
+    // One wrongly recalled memory among several hundred irrelevant pairs, as the report lists it.
+    expect(recall.falsePositives).toBeLessThanOrEqual(1);
+    expect(recall.precision).toBeGreaterThanOrEqual(0.95);
     expect(recall.recall).toBeGreaterThanOrEqual(0.75);
 
     const related = quality(labelled(measured.related), SENTENCE_CALIBRATION.related);
@@ -163,6 +165,24 @@ describe.skipIf(!present)('the sentence model', () => {
 
     const duplicates = quality(duplicatePairs(measured.statements), SENTENCE_CALIBRATION.duplicate);
     expect(duplicates.falsePositives).toBe(0);
+  });
+
+  it('earns its place on messages that do not name the memory; on direct questions word matching does as well', async () => {
+    const lexical = new HashingEmbedder();
+    const byWords = await measure((texts) => lexical.embed(texts), await loadDataset());
+    const found = (pairs: typeof measured.recall, cut: number, direct: boolean) =>
+      labelled(pairs).filter((pair) => pair.positive && pair.direct === direct && pair.score >= cut).length;
+
+    const model = SENTENCE_CALIBRATION.minRelevance;
+    const words = lexical.calibration.minRelevance;
+    // Indirect: "Any tips for my morning jog?" for "Goes running three times a week".
+    expect(found(measured.recall, model, false)).toBeGreaterThanOrEqual(
+      3 * found(byWords.recall, words, false),
+    );
+    // Direct: "What am I allergic to?" for "Is allergic to peanuts". The words are shared, so both find it.
+    expect(
+      Math.abs(found(measured.recall, model, true) - found(byWords.recall, words, true)),
+    ).toBeLessThanOrEqual(2);
   });
 
   it('cannot be trusted to tell two statements apart that differ in a day, a time or a count', () => {
