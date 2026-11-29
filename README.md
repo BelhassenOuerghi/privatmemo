@@ -26,7 +26,7 @@ This file only claims what is merged.
 
 One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 
-What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser, including recall by meaning under the real Content-Security-Policy, with scripts that are not yet part of this repository ([#22](../../issues/22)). Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
 
 ## How it works
 
@@ -98,6 +98,7 @@ It works with no keys and without the model: replies are scripted, memories are 
 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
+pnpm e2e            # browser tests against the built app (see e2e/README.md)
 ```
 
 ## Deploy
@@ -122,6 +123,7 @@ After that, a push to `main` deploys automatically once CI has passed, provided 
 | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | [`packages/core`](packages/core) | The memory engine. Pure TypeScript, no DOM, no network.                                                |
 | [`apps/api`](apps/api)           | The Cloudflare Worker: model proxy with fallback, extraction endpoint, daily quota.                    |
+| [`e2e`](e2e)                     | Browser tests against the built app, served by the Worker.                                             |
 | [`apps/web`](apps/web)           | The web app: landing page, companions, chat with the Memory Inspector, memory page, export and import. |
 
 ## How it is developed
