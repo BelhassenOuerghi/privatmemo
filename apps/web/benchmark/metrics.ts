@@ -67,11 +67,24 @@ export function fewestToCover(
     if (bits !== 0n) contributions.add(bits);
   }
   const everything = (1n << BigInt(wanted.length)) - 1n;
-  // Breadth first over what can be covered with one unit, with two, and so on.
+  let union = 0n;
+  for (const bits of contributions) union |= bits;
+  if (union !== everything) return Number.POSITIVE_INFINITY;
+  // A unit whose turns another unit has too is never needed.
+  const useful = [...contributions].filter(
+    (bits) => ![...contributions].some((other) => other !== bits && (other & bits) === bits),
+  );
+  // The usual shape: every unit stands for turns no other stands for. Then all of them are needed.
+  const disjoint = useful.every((bits, index) =>
+    useful.every((other, at) => at <= index || (bits & other) === 0n),
+  );
+  if (disjoint) return useful.length;
+  // Otherwise breadth first over what can be covered with one unit, with two, and so on. This
+  // grows fast with the number of overlapping units; the evidence here has at most 19 turns.
   let reached = new Set<bigint>([0n]);
   for (let count = 1; count <= wanted.length; count += 1) {
     const next = new Set<bigint>();
-    for (const covered of reached) for (const bits of contributions) next.add(covered | bits);
+    for (const covered of reached) for (const bits of useful) next.add(covered | bits);
     if (next.has(everything)) return count;
     reached = next;
   }

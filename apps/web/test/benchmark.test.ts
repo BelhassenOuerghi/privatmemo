@@ -462,6 +462,18 @@ describe('metrics', () => {
       ['one', ['t3']],
     ]);
     expect(fewestToCover(halves, many)).toBe(2);
+    // The usual shape, a unit of its own for every turn: all of them are needed, and it is found at once.
+    const each = new Map(many.map((turn, index) => [`s${index}`, [turn]]));
+    expect(fewestToCover(each, many)).toBe(40);
+    // A unit whose turns another has too does not count.
+    expect(fewestToCover(new Map([...each, ['both', ['t0', 't1']]]), many)).toBe(39);
+    // Overlapping units: the first and the last of the three cover all four turns between them.
+    const chain = new Map([
+      ['x', ['a', 'b']],
+      ['y', ['b', 'c']],
+      ['z', ['c', 'd']],
+    ]);
+    expect(fewestToCover(chain, ['a', 'b', 'c', 'd'])).toBe(2);
   });
 
   it('asks, without a list of answering turns, whether the words of the answer are in the top texts', () => {
