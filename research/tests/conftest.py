@@ -130,3 +130,75 @@ def solver(monkeypatch):
     monkeypatch.setattr(rankers.LearnedRanker, "fit", recording_fit)
     monkeypatch.setattr(rankers.LearnedRanker, "score", recording_score)
     return recorded
+
+
+# --------------------------------------------------------------- the classifier's made-up data
+
+
+def make_turns(conversations: int = 4, turns: int = 60, seed: int = 0, signal: float = 1.5):
+    """Turns of which about four in ten are cited. The sentence vector and the length both know something.
+
+    A one-dimensional "vector" says which conversation a row comes from, so that a test can
+    name it as an input and read off the rows a fit is given where they came from.
+    """
+    from salience.data import Turns
+
+    rng = np.random.default_rng(seed)
+    count = conversations * turns
+    labels = rng.random(count) < 0.4
+    model = rng.normal(0, 1, (count, 8))
+    model[:, 0] += signal * labels
+    hashing = rng.normal(0, 1, (count, 8))
+    hashing[:, 1] += 0.6 * signal * labels
+    words = np.round(np.exp(rng.normal(2.5, 0.5, count) + 0.6 * labels))
+    # A coarse score, as the app's is: a few steps, the higher ones more often for cited turns.
+    salience = np.choose(
+        (rng.random(count) < 0.3 + 0.4 * labels).astype(int) + (words > 14), [0.1, 0.45, 0.85]
+    )
+    numbers = np.repeat(np.arange(conversations), turns)
+    return Turns(
+        labels=labels,
+        salience=salience,
+        gate=salience >= 0.45,
+        words=words,
+        vectors={"model": model, "hashing": hashing, "conversation_number": numbers[:, None].astype(float)},
+        conversations=np.array([f"conversation-{number}" for number in numbers]),
+        revision="made-up",
+    )
+
+
+@pytest.fixture
+def turns():
+    return make_turns()
+
+
+@pytest.fixture
+def classifier_solver(monkeypatch):
+    """As `solver`, for the classifier: what each fit is given, what is scored, and by a fit on what."""
+    from salience import classify
+
+    recorded = SimpleNamespace(fitted=[], scored=[], scored_by=[])
+    given: dict[int, np.ndarray] = {}
+
+    class Recording(classify.LogisticRegression):
+        def fit(self, X, y, *args, **kwargs):
+            recorded.fitted.append(np.array(X))
+            return super().fit(X, y, *args, **kwargs)
+
+    fit, score = classify.Classifier.fit, classify.Classifier.score
+
+    def recording_fit(self, *args, **kwargs):
+        before = len(recorded.fitted)
+        result = fit(self, *args, **kwargs)
+        (given[id(self)],) = recorded.fitted[before:]
+        return result
+
+    def recording_score(self, matrix):
+        recorded.scored.append(np.array(matrix))
+        recorded.scored_by.append(given[id(self)])
+        return score(self, matrix)
+
+    monkeypatch.setattr(classify, "LogisticRegression", Recording)
+    monkeypatch.setattr(classify.Classifier, "fit", recording_fit)
+    monkeypatch.setattr(classify.Classifier, "score", recording_score)
+    return recorded
