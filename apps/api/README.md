@@ -31,6 +31,21 @@ Cloudflare's free plan includes [10,000 neurons a day](https://developers.cloudf
 
 A refusal from Workers AI is handled like any other provider failure: the next provider is tried, and if none answers the reply is scripted. What Workers AI answers once the day's allowance is used up has not been observed here, because it has not been used up yet.
 
+## When a Workers AI model is busy
+
+A busy model holds a request in a queue. The Worker asks it not to, with [`rejectIfBusy`](https://developers.cloudflare.com/workers-ai/features/reject-if-busy/): the model then refuses at once with `429`, and the next provider is tried while the visitor is still waiting.
+
+This was measured before it was adopted, on one evening (30 November 2026), with one prompt, against `@cf/meta/llama-3.3-70b-instruct-fp8-fast` through the binding of a Worker running locally. Requests of the two kinds were sent in turn, 14 of each, after 14 more with the option:
+
+| Request                    | Sent | Response began within a second | Began after 9 s, or not within 25 s | Refused |
+| -------------------------- | ---: | -----------------------------: | ----------------------------------: | ------: |
+| Allowed to wait in a queue |   14 |                             12 |                                   2 |       0 |
+| Asked not to wait          |   28 |                             28 |                                   0 |       0 |
+
+"Began" means the response started, not that its first word had arrived: in both rows some replies then took several seconds, up to about twelve, to produce it. Earlier the same evening, through this API and without the option, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17.
+
+The samples are small and from one hour. They say the option did no harm and may have helped, not how often a visitor will wait. That the option does make a busy model refuse was seen on another one, `@cf/meta/llama-4-scout-17b-16e-instruct`, which answered `429` to eight requests out of eight in about a tenth of a second each.
+
 ## Quota
 
 Each visitor gets a number of requests per UTC day, and there is a ceiling for all visitors together. Both are enforced by a Durable Object, one instance per day, because that is the free Cloudflare primitive that gives exact counters without races.

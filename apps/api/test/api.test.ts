@@ -299,7 +299,7 @@ describe('Workers AI through its binding', () => {
     '[DONE]',
   ];
 
-  it('asks the binding for the raw response, and never uses the network itself', async () => {
+  it('asks the binding for the raw response and not to queue the request, and never uses the network itself', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const run = vi.fn<AiBinding['run']>(async () => sseResponse(RECORDED));
@@ -309,7 +309,7 @@ describe('Workers AI through its binding', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith(
       '@cf/some/model',
       { messages, stream: true, max_tokens: 40, temperature: 0.2 },
-      { returnRawResponse: true, signal: expect.any(AbortSignal) },
+      { returnRawResponse: true, rejectIfBusy: true, signal: expect.any(AbortSignal) },
     );
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -347,8 +347,15 @@ describe('Workers AI through its binding', () => {
     );
     const next = { OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' };
 
-    // A refusal comes back as a status: this is how the binding answered for a model it does not know.
-    const refusing: AiBinding['run'] = async () => Response.json({ name: 'AiError' }, { status: 400 });
+    // A refusal comes back as a status. This is what a busy model answered, asked not to queue the request.
+    const busy = {
+      name: 'AiError',
+      internalCode: 3040,
+      httpCode: 429,
+      message: 'AiError: AiError: Capacity temporarily exceeded, please try again.',
+      description: 'Capacity temporarily exceeded, please try again.',
+    };
+    const refusing: AiBinding['run'] = async () => Response.json(busy, { status: 429 });
     const refused = await openChatStream(
       configuredProviders({ ...withBinding(refusing), ...next }),
       messages,
@@ -356,7 +363,7 @@ describe('Workers AI through its binding', () => {
     );
     expect(refused.stream?.provider.name).toBe('openrouter');
     expect(refused.failures.map((f) => [f.provider, f.status, f.reason])).toEqual([
-      ['workers-ai', 400, 'refused'],
+      ['workers-ai', 429, 'refused'],
     ]);
 
     // Run without a connection to Cloudflare, the binding throws. Its message is not kept.

@@ -11,14 +11,15 @@ export interface ChatRequest {
 /**
  * The part of the Workers AI binding that is used here. Asked for the raw response, the binding answers
  * like the providers reached over HTTP: a chat completion as JSON, or as server-sent events when it
- * streams. Checked against the binding itself: a model it does not know comes back as status 400, and it
- * throws when the request is aborted or when it is run without a connection to Cloudflare.
+ * streams, and a refusal as a status. Checked against the binding itself: a model it does not know comes
+ * back as 400 and a busy one as 429, and it throws when the request is aborted or when it is run without
+ * a connection to Cloudflare.
  */
 export interface AiBinding {
   run(
     model: string,
     inputs: ChatRequest,
-    options: { returnRawResponse: true; signal: AbortSignal },
+    options: { returnRawResponse: true; rejectIfBusy: true; signal: AbortSignal },
   ): Promise<Response>;
 }
 
@@ -68,12 +69,18 @@ const overHttp =
       signal,
     });
 
-/** Workers AI through the Worker's binding: there is no key to send, and none to store. */
+/**
+ * Workers AI through the Worker's binding: there is no key to send, and none to store.
+ *
+ * A model that is busy holds a request in a queue unless it is told not to. `rejectIfBusy` makes it
+ * refuse at once instead, so the next provider is tried while the visitor is still waiting, and not
+ * after the time allowed for a provider to respond has run out.
+ */
 const overBinding =
   (ai: AiBinding) =>
   (model: string): Send =>
   (request, signal) =>
-    ai.run(model, request, { returnRawResponse: true, signal });
+    ai.run(model, request, { returnRawResponse: true, rejectIfBusy: true, signal });
 
 interface Candidate {
   name: Provider['name'];
