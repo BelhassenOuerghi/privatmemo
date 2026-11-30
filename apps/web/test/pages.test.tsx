@@ -195,7 +195,7 @@ describe('Landing', () => {
     );
     // And what went for it.
     expect(hood).toContain(
-      'Searching statements extracted from it, as the app does, the sentence model found more',
+      'the sentence model did better than it did on what was said, and no better than the best method there',
     );
     // Figures live in the reports. One copied here would go stale with the next run.
     expect(hood).not.toMatch(FIGURE);
@@ -275,7 +275,8 @@ describe('App', () => {
   it('says what went against the app, and repeats no figure of the results', () => {
     const roadmap = textBetween(render('/app/about'), 'Roadmap', 'Source code');
     expect(roadmap).toContain('matching words found more than the sentence model this app uses');
-    expect(roadmap).toContain('It went for the design in one');
+    expect(roadmap).toContain('One thing went its way, in part');
+    expect(roadmap).toContain('It did not find more than the best method found searching what was said');
     expect(roadmap).toContain('found far fewer than the sentence model alone');
     expect(roadmap).toContain('taking as such the turns a language model had made a note from');
     expect(roadmap).toContain(

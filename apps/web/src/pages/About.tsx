@@ -121,10 +121,10 @@ export function About() {
           conversations from a public dataset. It went against this app's design in two ways. Searching what
           was said, matching words found more than the sentence model this app uses. And the app's own
           ranking, which also rewards recent turns, found far fewer than the sentence model alone: that
-          dataset gives no sign that recent turns hold the answers more often. It went for the design in one.
-          Searching short statements that a language model had extracted from those conversations, which is
-          what this app does with yours, the sentence model found more than matching words, and far more than
-          it found searching what was said.
+          dataset gives no sign that recent turns hold the answers more often. One thing went its way, in
+          part. Searching short statements that a language model had extracted from those conversations, which
+          is the kind of thing this app stores, the sentence model found more than it found searching what was
+          said, counted two ways. It did not find more than the best method found searching what was said.
         </p>
         <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
           With each turn's speaker named, adding a word-matching score to the model's found more than either,
