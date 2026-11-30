@@ -21,7 +21,11 @@ export function Logo({ size = 26, color = '#9CC0F5' }: { size?: number; color?: 
 }
 
 export const REPOSITORY_URL = 'https://github.com/BelhassenOuerghi/privatmemo';
-/** Where the measured results are. The app links to them and repeats no figure, so none can go stale here. */
+/**
+ * Where the measured results are. The app links to them and repeats none of their figures, which
+ * a test checks. What the pages say about them in words is not tied to the files by anything:
+ * when the results change, the sentences on the About and landing pages have to be read again.
+ */
 export const BENCHMARK_RESULTS_URL = `${REPOSITORY_URL}/blob/main/apps/web/benchmark/RESULTS.md`;
 export const RANKER_RESULTS_URL = `${REPOSITORY_URL}/blob/main/research/ranker/RESULTS.md`;
 export const PRIVATRAG_URL = 'https://kertus.ai/privatrag';

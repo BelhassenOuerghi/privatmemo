@@ -266,7 +266,8 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <h3>Measured, not claimed</h3>
               <p>
                 A benchmark compares ways of finding the right turn of a long conversation, and reports it as
-                it came out: matching words found more than the sentence model.{' '}
+                it came out: matching words found more than the sentence model, and the app's own ranking,
+                which also rewards recent turns, found fewer still.{' '}
                 <a href={BENCHMARK_RESULTS_URL}>Read the results</a>. The memories the app extracts are not
                 measured yet.
               </p>
@@ -275,10 +276,11 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <span className="status-tag part">In part</span>
               <h3>Small models trained for the job</h3>
               <p>
-                A ranker that picks what to recall, learned on the benchmark and tested on conversations it
-                had not seen. With each turn's speaker named it found more than any single method; without,
-                the gain was smaller and borderline. <a href={RANKER_RESULTS_URL}>Read the results</a>. It is
-                not in the app yet, and a classifier for what is worth remembering is planned.
+                A ranker that picks what to recall was learned on the benchmark and tested on conversations it
+                had not seen. With each turn's speaker named, simply adding a word-matching score to the
+                model's already found more than either; learning the weights added to that only beyond the
+                four turns the app takes. <a href={RANKER_RESULTS_URL}>Read the results</a>. It is not in the
+                app yet, and a classifier for what is worth remembering is planned.
               </p>
             </div>
           </div>

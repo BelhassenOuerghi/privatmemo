@@ -19,7 +19,8 @@
   --on-night-muted: #a3aec2;
   --on-night-accent: #9cc0f5;
   --highlight: #d9700f;
-  --ok: #0a8f1f;
+  /* Dark enough for the small bold text of a tag on white: 5.3 to 1. */
+  --ok: #097d1b;
   --radius: 12px;
   /* Fonts are bundled with the app (see main.tsx), so no request goes to a font service. */
   --font-body: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;

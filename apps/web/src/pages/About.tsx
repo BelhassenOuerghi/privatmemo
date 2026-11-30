@@ -32,7 +32,7 @@ const STAGES: { name: string; delivers: string; status: Status }[] = [
   {
     name: '4. Extras',
     delivers:
-      'A map of your memories, consolidation, and a private mode where the model runs on your device.',
+      'A private mode where the model runs on your device. A map of your memories and consolidation are ideas, not planned work yet.',
     status: 'Planned',
   },
 ];
@@ -112,10 +112,15 @@ export function About() {
         </div>
         <p className="muted" style={{ marginTop: 14, fontSize: 13 }}>
           What has been measured so far is how well the turns that hold an answer are found in long
-          conversations from a public dataset. There, matching words found more than the sentence model this
-          app uses. A ranker that combines the two, tested on conversations it had not seen, found more than
-          either when each turn carried the name of its speaker; without the name the gain was about half as
-          large, and borderline. The figures and their limits are in the{' '}
+          conversations from a public dataset. It went against this app's design in two ways. Matching words
+          found more than the sentence model this app uses. And the app's own ranking, which also rewards
+          recent turns, found far fewer than the sentence model alone: that dataset gives no sign that recent
+          turns hold the answers more often.
+        </p>
+        <p className="muted" style={{ marginTop: 10, fontSize: 13 }}>
+          With each turn's speaker named, adding a word-matching score to the model's found more than either,
+          and learning the weights added to that only beyond the four turns the app takes. Without the names
+          it did not beat matching words. The figures and their limits are in the{' '}
           <a href={BENCHMARK_RESULTS_URL}>benchmark results</a> and the{' '}
           <a href={RANKER_RESULTS_URL}>results of the learned ranker</a>. No figure is repeated in this app,
           and nothing has been measured yet on the memories it extracts.
