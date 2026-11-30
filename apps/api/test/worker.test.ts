@@ -147,9 +147,11 @@ describe('GET /api/health', () => {
     expect(text).not.toContain('gk');
   });
 
-  it('counts Workers AI as ready when the Worker has its binding and a model id, with no key at all', async () => {
-    const binding = { run: async () => new Response(null, { status: 500 }) };
-    const ready = setup({ AI: binding, WORKERS_AI_MODEL: '@cf/some/model' });
+  it('reports Workers AI as configured when the Worker has its binding and a model id, without calling it', async () => {
+    // The health endpoint says what is configured. It does not try the model, so `ready` is not a promise
+    // that it answers: this binding would refuse every request.
+    const run = vi.fn(async () => new Response(null, { status: 500 }));
+    const ready = setup({ AI: { run }, WORKERS_AI_MODEL: '@cf/some/model' });
     const body = (await (await ready.call('/api/health')).json()) as {
       modelAvailable: boolean;
       providers: { name: string; state: string; model?: string }[];
@@ -161,13 +163,15 @@ describe('GET /api/health', () => {
       state: 'ready',
       model: '@cf/some/model',
     });
+    expect(run).not.toHaveBeenCalled();
 
     // With the model id left empty it is switched off, binding or not.
-    const off = setup({ AI: binding, WORKERS_AI_MODEL: '' });
+    const off = setup({ AI: { run }, WORKERS_AI_MODEL: '' });
     expect(
       ((await (await off.call('/api/health')).json()) as { modelAvailable: boolean }).modelAvailable,
     ).toBe(false);
     expect(await (await off.post('/api/chat', CHAT)).json()).toEqual({ error: 'no_model' });
+    expect(run).not.toHaveBeenCalled();
   });
 
   it('does not consume quota', async () => {

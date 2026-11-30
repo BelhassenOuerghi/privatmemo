@@ -12,14 +12,17 @@ export interface ChatRequest {
  * The part of the Workers AI binding that is used here. Asked for the raw response, the binding answers
  * like the providers reached over HTTP: a chat completion as JSON, or as server-sent events when it
  * streams, and a refusal as a status. Checked against the binding itself: a model it does not know comes
- * back as 400 and a busy one as 429, and it throws when the request is aborted or when it is run without
- * a connection to Cloudflare.
+ * back as 400 and a busy one, asked not to queue the request, as 429. It throws when the request is
+ * aborted or when it is run without a connection to Cloudflare.
+ *
+ * `rejectIfBusy` is documented by Cloudflare but is not in the installed types of the binding, so the
+ * compiler checks its spelling against this interface only.
  */
 export interface AiBinding {
   run(
     model: string,
     inputs: ChatRequest,
-    options: { returnRawResponse: true; rejectIfBusy: true; signal: AbortSignal },
+    options: { returnRawResponse: true; rejectIfBusy?: true; signal: AbortSignal },
   ): Promise<Response>;
 }
 
@@ -48,8 +51,11 @@ export interface ProviderStatus {
   name: Provider['name'];
   label: string;
   /**
-   * `ready`: it can be reached and a model id is set. `no-model`: it can be reached, but no model id is
-   * set. `off`: it cannot be reached, because its key is missing or, for Workers AI, its binding.
+   * `ready`: it is configured, with a way to reach it and a model id. `no-model`: no model id is set.
+   * `off`: there is no way to reach it, because its key is missing or, for Workers AI, its binding.
+   *
+   * None of these says that the provider works. That is only known when it is called: a key can be
+   * wrong, and the binding exists but cannot answer when the Worker runs without a connection to Cloudflare.
    */
   state: 'ready' | 'no-model' | 'off';
   model?: string;
@@ -57,10 +63,16 @@ export interface ProviderStatus {
 
 const has = (value: string | undefined): value is string => typeof value === 'string' && value.trim() !== '';
 
+/**
+ * How to reach a provider once its model is chosen. `takeover` says whether a later provider is ready to
+ * answer in its place.
+ */
+type Connect = (model: string, takeover: boolean) => Send;
+
 /** A provider reached over HTTPS with a key. */
 const overHttp =
-  (url: string, apiKey: string) =>
-  (model: string): Send =>
+  (url: string, apiKey: string): Connect =>
+  (model) =>
   (request, signal) =>
     fetch(url, {
       method: 'POST',
@@ -72,22 +84,29 @@ const overHttp =
 /**
  * Workers AI through the Worker's binding: there is no key to send, and none to store.
  *
- * A model that is busy holds a request in a queue unless it is told not to. `rejectIfBusy` makes it
- * refuse at once instead, so the next provider is tried while the visitor is still waiting, and not
- * after the time allowed for a provider to respond has run out.
+ * A busy model holds a request in a queue unless it is asked not to. When a later provider is ready to
+ * take over, the model is asked to refuse at once, so that provider is tried while the visitor is still
+ * waiting. The last provider in line is left to queue the request: nobody can answer in its place, and a
+ * late reply is better than none.
  */
 const overBinding =
-  (ai: AiBinding) =>
-  (model: string): Send =>
+  (ai: AiBinding): Connect =>
+  (model, takeover) =>
   (request, signal) =>
-    ai.run(model, request, { returnRawResponse: true, rejectIfBusy: true, signal });
+    ai.run(
+      model,
+      request,
+      takeover
+        ? { returnRawResponse: true, rejectIfBusy: true, signal }
+        : { returnRawResponse: true, signal },
+    );
 
 interface Candidate {
   name: Provider['name'];
   label: string;
   model: string | undefined;
-  /** How to reach it once a model is chosen, or null when it cannot be reached. */
-  connect: ((model: string) => Send) | null;
+  /** How to reach it, or null when there is no way to: no key, or for Workers AI no binding. */
+  connect: Connect | null;
 }
 
 /** Providers in the order they are tried. The first one that starts writing a reply keeps it. */
@@ -127,9 +146,15 @@ export function providerStatus(env: ProviderEnv): ProviderStatus[] {
 }
 
 export function configuredProviders(env: ProviderEnv): Provider[] {
-  return candidates(env).flatMap(({ name, label, model, connect }) =>
-    connect && has(model) ? [{ name, label, model: model.trim(), send: connect(model.trim()) }] : [],
+  const ready = candidates(env).flatMap(({ name, label, model, connect }) =>
+    connect && has(model) ? [{ name, label, model: model.trim(), connect }] : [],
   );
+  return ready.map(({ name, label, model, connect }, index) => ({
+    name,
+    label,
+    model,
+    send: connect(model, index < ready.length - 1),
+  }));
 }
 
 /**

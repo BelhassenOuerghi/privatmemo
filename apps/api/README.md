@@ -21,30 +21,42 @@ Providers are tried in a fixed order: Groq, Cloudflare Workers AI, OpenRouter. T
 A provider is used only when it can be reached **and** its model id is configured. Model ids live in `wrangler.jsonc`, not in code, because providers rename and retire models often.
 
 - **Groq and OpenRouter** are reached over HTTPS with a secret key.
-- **Workers AI** is reached through the Worker's own [binding](https://developers.cloudflare.com/workers-ai/configuration/bindings/), so it has no key to create or store. On a deployed Worker it is ready as soon as `WORKERS_AI_MODEL` is set, and leaving that empty turns it off.
+- **Workers AI** is reached through the Worker's own [binding](https://developers.cloudflare.com/workers-ai/configuration/bindings/), so it has no key to create or store. On a deployed Worker it is used as soon as `WORKERS_AI_MODEL` is set, and leaving that empty turns it off.
+
+`/api/health` reports a provider as `ready` when it is configured. It does not call the model, so `ready` is not a promise that the provider answers.
 
 When no provider is ready, `/api/chat` answers `503 {"error":"no_model"}`, and when every ready provider fails it answers `503 {"error":"providers_unavailable"}`. Either way the browser writes a scripted reply itself and says so, so the app keeps working with no model at all.
 
 ## The free allowance of Workers AI
 
-Cloudflare's free plan includes [10,000 neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/) and offers no paid use beyond that, so Workers AI cannot cost anything on it. How many replies that is depends on the model: the pricing page lists what each one costs per token.
+Every Cloudflare plan includes [10,000 neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/). On the Workers Free plan there is no paid use beyond that, so Workers AI cannot cost anything there. On the Workers Paid plan, use beyond the allowance is billed.
 
-A refusal from Workers AI is handled like any other provider failure: the next provider is tried, and if none answers the reply is scripted. What Workers AI answers once the day's allowance is used up has not been observed here, because it has not been used up yet.
+What the allowance buys was measured on the configured model, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, with this app's own prompts. The binding reports the neurons of each request, and they matched the listed rates:
+
+| Request                                           | Prompt tokens | Reply tokens | Neurons |
+| ------------------------------------------------- | ------------: | -----------: | ------: |
+| A chat reply                                      |           138 |           71 |    18.2 |
+| Extraction from a message, with nothing known yet |           286 |           73 |    22.6 |
+| Extraction from a message, three memories known   |           297 |           34 |    14.9 |
+
+A message that is answered and then searched for memories cost 33 to 41 neurons in these cases, which puts the allowance at roughly 250 to 300 such messages a day. Three requests are examples, not a distribution, and long replies cost more: one at the 400-token limit is about 82 neurons before its prompt is counted. Either way the allowance runs out long before the request ceiling does, since `DAILY_LIMIT_TOTAL` is 3,000 requests a day.
+
+When the allowance is used up, Cloudflare [documents](https://developers.cloudflare.com/workers-ai/platform/errors/) a `429` with the code 3036. That has not been observed here. The Worker would treat it like any other refusal: the next provider is tried, and if none answers the reply is scripted. Its logs keep the status and not the code, so they cannot tell a used-up allowance from a busy model ([#40](../../../../issues/40)).
 
 ## When a Workers AI model is busy
 
-A busy model holds a request in a queue. The Worker asks it not to, with [`rejectIfBusy`](https://developers.cloudflare.com/workers-ai/features/reject-if-busy/): the model then refuses at once with `429`, and the next provider is tried while the visitor is still waiting.
+A busy model holds a request in a queue. It can be asked to refuse at once instead, with [`rejectIfBusy`](https://developers.cloudflare.com/workers-ai/features/reject-if-busy/), and then answers `429`.
 
-This was measured before it was adopted, on one evening (30 November 2026), with one prompt, against `@cf/meta/llama-3.3-70b-instruct-fp8-fast` through the binding of a Worker running locally. Requests of the two kinds were sent in turn, 14 of each, after 14 more with the option:
+The Worker asks for that only when a later provider is ready to take over, so that provider is tried while the visitor is still waiting. The last provider in line is left to queue the request: nobody can answer in its place, and a late reply is better than a scripted one. With the default configuration Workers AI is the only provider, so the option is not sent.
 
-| Request                    | Sent | Response began within a second | Began after 9 s, or not within 25 s | Refused |
-| -------------------------- | ---: | -----------------------------: | ----------------------------------: | ------: |
-| Allowed to wait in a queue |   14 |                             12 |                                   2 |       0 |
-| Asked not to wait          |   28 |                             28 |                                   0 |       0 |
+What was measured, on one evening (30 November 2026), with one prompt, against the configured model through the binding of a Worker running locally:
 
-"Began" means the response started, not that its first word had arrived: in both rows some replies then took several seconds, up to about twelve, to produce it. Earlier the same evening, through this API and without the option, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17.
+- **Requests do stall.** Allowed to wait, 2 of 14 took nine seconds or more before the response began, one of them more than 25. Earlier the same evening, through this API, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17.
+- **What the option does for this model was not observed.** With it, 28 of 28 responses began within a second and none was refused. Refusing is all the option does, so these 28 requests contain no case where it acted, and the difference from the 14 can be chance.
+- **The option does make a busy model refuse.** Another model, `@cf/meta/llama-4-scout-17b-16e-instruct`, answered `429` to eight requests out of eight, in about a tenth of a second each.
+- **A response that has begun can still be slow.** In both groups some replies took several seconds, up to about twelve, to produce their first word.
 
-The samples are small and from one hour. They say the option did no harm and may have helped, not how often a visitor will wait. That the option does make a busy model refuse was seen on another one, `@cf/meta/llama-4-scout-17b-16e-instruct`, which answered `429` to eight requests out of eight in about a tenth of a second each.
+So with one provider nothing shortens a stall: the request is given up on after 15 seconds and the reply is scripted. A second provider is what would change that.
 
 ## Quota
 

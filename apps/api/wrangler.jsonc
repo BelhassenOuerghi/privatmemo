@@ -18,8 +18,9 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
 
-  // Workers AI, called by the Worker itself: there is no key to create or store. The free plan includes
-  // 10,000 neurons a day and has no paid use beyond that, so this cannot cost anything
+  // Workers AI, called by the Worker itself: there is no key to create or store. Every plan includes
+  // 10,000 neurons a day. On the Workers Free plan there is no paid use beyond that, so it cannot cost
+  // anything there. On the Workers Paid plan, use beyond the allowance is billed
   // (https://developers.cloudflare.com/workers-ai/platform/pricing/).
   // It has no local version. `wrangler dev` reaches the real service and needs `wrangler login`;
   // `wrangler dev --local` leaves it unreachable, and the app then writes scripted replies.
