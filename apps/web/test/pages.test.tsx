@@ -177,7 +177,13 @@ describe('Landing', () => {
     expect(html).toContain(
       'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/ranker/RESULTS.md"',
     );
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/salience/RESULTS.md"',
+    );
     const hood = card(HOOD, 'Source code');
+    // A model that was trained and did not earn its place is said to be that.
+    expect(hood).toContain('as a gate it was no better, so that score stays');
+    expect(hood).toContain('Neither is in the app.');
     // What went against the app is said, not only what went for it.
     expect(hood).toContain('matching words found more than the sentence model');
     expect(hood).toContain("the app's own ranking, which also rewards recent turns, found fewer still");
@@ -246,6 +252,9 @@ describe('App', () => {
     expect(stage('3. Trained models', '4. Extras')).toContain('In part');
     expect(stage('4. Extras', 'What has been measured so far')).toContain('Planned');
     expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/salience/RESULTS.md"',
+    );
+    expect(html).toContain(
       'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/apps/web/benchmark/RESULTS.md"',
     );
     expect(html).toContain(
@@ -257,6 +266,9 @@ describe('App', () => {
     const roadmap = textBetween(render('/app/about'), 'Roadmap', 'Source code');
     expect(roadmap).toContain('Matching words found more than the sentence model this app uses');
     expect(roadmap).toContain('found far fewer than the sentence model alone');
+    expect(roadmap).toContain(
+      'it let through no more of the ones worth keeping, so the hand-written score stays',
+    );
     expect(roadmap).toContain('nothing has been measured yet on the memories it extracts');
     // Figures live in the reports. One copied here would go stale with the next run.
     expect(roadmap).not.toMatch(FIGURE);

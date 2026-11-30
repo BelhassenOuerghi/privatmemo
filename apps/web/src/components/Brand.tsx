@@ -28,6 +28,7 @@ export const REPOSITORY_URL = 'https://github.com/BelhassenOuerghi/privatmemo';
  */
 export const BENCHMARK_RESULTS_URL = `${REPOSITORY_URL}/blob/main/apps/web/benchmark/RESULTS.md`;
 export const RANKER_RESULTS_URL = `${REPOSITORY_URL}/blob/main/research/ranker/RESULTS.md`;
+export const SALIENCE_RESULTS_URL = `${REPOSITORY_URL}/blob/main/research/salience/RESULTS.md`;
 export const PRIVATRAG_URL = 'https://kertus.ai/privatrag';
 
 /** The one place the author and the related product are named. */

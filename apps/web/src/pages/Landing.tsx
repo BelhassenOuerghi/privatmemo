@@ -1,4 +1,11 @@
-import { BENCHMARK_RESULTS_URL, Credit, Logo, RANKER_RESULTS_URL, REPOSITORY_URL } from '../components/Brand';
+import {
+  BENCHMARK_RESULTS_URL,
+  Credit,
+  Logo,
+  RANKER_RESULTS_URL,
+  REPOSITORY_URL,
+  SALIENCE_RESULTS_URL,
+} from '../components/Brand';
 
 /**
  * The page a visitor lands on. It only claims what the app does today;
@@ -276,11 +283,13 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <span className="status-tag part">In part</span>
               <h3>Small models trained for the job</h3>
               <p>
-                A ranker that picks what to recall was learned on the benchmark and tested on conversations it
-                had not seen. With each turn's speaker named, simply adding a word-matching score to the
-                model's already found more than either; learning the weights added to that only beyond the
-                four turns the app takes. <a href={RANKER_RESULTS_URL}>Read the results</a>. It is not in the
-                app yet, and a classifier for what is worth remembering is planned.
+                Two were trained on the benchmark's data and tested on conversations they had not seen. A{' '}
+                <a href={RANKER_RESULTS_URL}>ranker</a> for what to recall: with each turn's speaker named,
+                simply adding a word-matching score to the model's already found more than either, and
+                learning the weights added to that only beyond the four turns the app takes. A{' '}
+                <a href={SALIENCE_RESULTS_URL}>classifier</a> for what is worth remembering: it ranked turns
+                better than the hand-written score it was meant to replace, but as a gate it was no better, so
+                that score stays. Neither is in the app.
               </p>
             </div>
           </div>
