@@ -58,6 +58,9 @@ def is_present(folder: Path = DEFAULT_FOLDER) -> bool:
 def load(folder: Path = DEFAULT_FOLDER, presentation: str = WITH_SPEAKER) -> Features:
     """Reads `locomo-<presentation>.json` and `.f32` from `folder`."""
     meta = json.loads((folder / f"locomo-{presentation}.json").read_text())
+    # A file that says it holds another presentation was put in the wrong place.
+    if meta.get("presentation", presentation) != presentation:
+        raise ValueError(f"asked for {presentation!r}, but the file holds {meta['presentation']!r}")
     columns = tuple(meta["columns"])
     values = np.fromfile(folder / f"locomo-{presentation}.f32", dtype="<f4").astype(np.float64)
     if values.size != meta["rows"] * len(columns):

@@ -99,22 +99,34 @@ def solver(monkeypatch):
 
     What a fit was given is the only thing that says what it could have learned from, so the
     tests of the held-out property look here and not at the arguments passed on the way.
+    `fitted[i]` is the matrix of the i-th fit. `scored[j]` is the matrix of the j-th scoring,
+    and `scored_by[j]` is what the ranker that did that scoring had been fitted on, whichever
+    fit that was.
     """
     from ranker import rankers
 
-    recorded = SimpleNamespace(fitted=[], scored=[])
+    recorded = SimpleNamespace(fitted=[], scored=[], scored_by=[])
+    given: dict[int, np.ndarray] = {}
 
     class Recording(rankers.LogisticRegression):
         def fit(self, X, y, *args, **kwargs):
             recorded.fitted.append(np.array(X))
             return super().fit(X, y, *args, **kwargs)
 
-    score = rankers.LearnedRanker.score
+    fit, score = rankers.LearnedRanker.fit, rankers.LearnedRanker.score
+
+    def recording_fit(self, *args, **kwargs):
+        before = len(recorded.fitted)
+        result = fit(self, *args, **kwargs)
+        (given[id(self)],) = recorded.fitted[before:]
+        return result
 
     def recording_score(self, matrix):
         recorded.scored.append(np.array(matrix))
+        recorded.scored_by.append(given[id(self)])
         return score(self, matrix)
 
     monkeypatch.setattr(rankers, "LogisticRegression", Recording)
+    monkeypatch.setattr(rankers.LearnedRanker, "fit", recording_fit)
     monkeypatch.setattr(rankers.LearnedRanker, "score", recording_score)
     return recorded

@@ -15,12 +15,12 @@ from ranker.rankers import INPUTS, LearnedRanker, design_matrix
 CONVERSATIONS = {0.0, 1.0, 2.0, 3.0}
 
 
-def test_no_fit_is_given_a_row_of_the_conversation_it_then_scores(features, solver):
+def test_no_ranker_scores_a_conversation_it_was_fitted_on(features, solver):
     held_out(features, inputs=("bm25", "model", "conversation_number"), seeds=(1, 2))
-    # Two seeds, four conversations: eight fits, each followed by the scoring of what it left out.
+    # Two seeds, four conversations: eight fits, each used for the scoring of what it left out.
     assert len(solver.fitted) == len(solver.scored) == 8
     left_out = []
-    for given, scored in zip(solver.fitted, solver.scored, strict=True):
+    for given, scored in zip(solver.scored_by, solver.scored, strict=True):
         trained_on, scored_on = set(given[:, 2]), set(scored[:, 2])
         assert len(scored_on) == 1
         assert not trained_on & scored_on
@@ -28,19 +28,32 @@ def test_no_fit_is_given_a_row_of_the_conversation_it_then_scores(features, solv
         left_out += scored_on
     # Every conversation is the one left out exactly once per seed.
     assert sorted(left_out) == sorted([*CONVERSATIONS] * 2)
+    # And every fit is used: no ranker scores twice while another is fitted for nothing.
+    assert {given.tobytes() for given in solver.scored_by} == {given.tobytes() for given in solver.fitted}
 
 
-def test_every_row_gets_its_score_from_the_fit_that_left_its_conversation_out(features, solver):
+def test_every_row_gets_its_score_and_the_reported_weights_from_the_fit_that_left_its_conversation_out(
+    features, solver
+):
     result = held_out(features, inputs=("bm25", "model", "conversation_number"), seeds=(1,), keep_scores=True)
     assert result.scores is not None
     numbers = features.column("conversation_number")
-    for given, scored, weights in zip(solver.fitted, solver.scored, result.weights[0], strict=True):
+    for given, scored, weights in zip(solver.scored_by, solver.scored, result.weights[0], strict=True):
         (conversation,) = set(scored[:, 2])
         assert conversation not in set(given[:, 2])
-        rows = numbers == conversation
-        # The kept scores of that conversation are this fit's scores, up to its intercept.
-        mine = result.scores[0][rows]
+        # The kept scores of the conversation are that fit's scores, up to its intercept ...
+        mine = result.scores[0][numbers == conversation]
         assert np.allclose(mine - mine[0], (scored - scored[0]) @ weights)
+        # ... and the weights reported for the fold are those of a fit without that conversation.
+        again = LearnedRanker(seed=1).fit(
+            design_matrix(features, ("bm25", "model", "conversation_number")),
+            features.labels,
+            features.starts,
+            features.counts,
+            (features.conversations != f"conversation-{int(conversation)}")
+            & (features.categories != evaluate.TRICK_CATEGORY),
+        )
+        assert np.allclose(again.weights, weights)
 
 
 def test_trick_questions_are_never_fitted_on_but_are_scored(features, solver):

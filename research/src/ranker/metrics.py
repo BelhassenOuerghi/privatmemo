@@ -46,7 +46,8 @@ def chance_all_in_top(evidence: np.ndarray, counts: np.ndarray, k: int) -> np.nd
     chance = np.empty(len(counts), dtype=np.float64)
     for index, (m, n) in enumerate(zip(evidence, counts, strict=True)):
         steps = np.arange(m)
-        chance[index] = np.prod(np.clip(k - steps, 0, None) / (n - steps)) if m > 0 else 0.0
+        # A top k larger than the conversation is the whole conversation.
+        chance[index] = np.prod(np.clip(min(k, n) - steps, 0, None) / (n - steps)) if m > 0 else 0.0
     return chance
 
 
@@ -84,6 +85,16 @@ def cluster_interval(values: np.ndarray, groups: np.ndarray, level: float = 0.95
 def paired_difference(a: np.ndarray, b: np.ndarray, groups: np.ndarray) -> Interval:
     """The same interval for the difference of two methods on the same questions."""
     return cluster_interval(a - b, groups)
+
+
+def mean_interval(values: np.ndarray, level: float = 0.95) -> Interval:
+    """The usual interval for a mean, with each value one unit: Student's t on the standard error."""
+    n = len(values)
+    mean = float(np.mean(values))
+    if n < 2:
+        return Interval(mean, float("nan"), float("nan"))
+    half = float(stats.t.ppf(0.5 + level / 2, n - 1)) * float(np.std(values, ddof=1)) / n**0.5
+    return Interval(mean, mean - half, mean + half)
 
 
 def jackknife_interval(

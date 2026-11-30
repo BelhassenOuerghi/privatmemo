@@ -3,8 +3,12 @@
 Without arguments, writes `results.json`, `weights.json` and `RESULTS.md` to `research/ranker`.
 With `--check`, recomputes everything and compares it with what is committed there:
 
-- every number must agree with `results.json` within a small tolerance. Byte-for-byte equality
-  is not asked for, because the arithmetic underneath differs slightly between machines;
+- every number must agree with `results.json` to within a tenth of a percentage point.
+  Byte-for-byte equality is not asked for, because the arithmetic underneath may differ
+  slightly between machines;
+- the report rendered from the recomputed numbers must read the same as the one rendered
+  from the committed numbers once the numbers are taken out: the same verdicts, the same
+  conclusions, the same order of rows;
 - `RESULTS.md` and `weights.json` must be exactly what the committed `results.json` gives, so
   neither can be edited by hand.
 """
@@ -13,23 +17,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
 
 from .data import DEFAULT_FOLDER, TEXT_ONLY, WITH_SPEAKER, is_present, load
-from .report import EDGE, compute, render, weights_file
+from .report import compute, render, weights_file
 
 OUTPUT = Path(__file__).resolve().parents[2] / "ranker"
-#: How far a recomputed share may be from the committed one: half a percentage point. The
-#: report calls no difference established, or not, when its interval ends this close to zero.
-SHARE_TOLERANCE = EDGE
-#: The same for a weight or a correlation, which are not shares.
-WEIGHT_TOLERANCE = 0.02
+#: How far a recomputed number may be from the committed one, whatever it is: a tenth of a
+#: percentage point for a share, 0.001 for a weight. Two machines have so far agreed to six
+#: decimals; this leaves room for one question of 1533 to come out differently.
+TOLERANCE = 0.001
 
-
-def tolerance(path: str) -> float:
-    return WEIGHT_TOLERANCE if "weight" in path or "correlation" in path else SHARE_TOLERANCE
+_NUMBER = re.compile(r"[+-]?\d+(?:[.,]\d+)*%?")
 
 
 def _is_number(value: Any) -> bool:
@@ -54,7 +56,7 @@ def differences(committed: Any, fresh: Any, path: str = "") -> list[str]:
         ]
     if _is_number(committed) and _is_number(fresh):
         # Written so that a value that is not a number at all (NaN) counts as a difference.
-        if abs(committed - fresh) <= tolerance(path):
+        if abs(committed - fresh) <= TOLERANCE:
             return []
         return [f"{path}: {committed:.4f} committed, {fresh:.4f} recomputed"]
     return [] if committed == fresh else [f"{path}: {committed!r} committed, {fresh!r} recomputed"]
@@ -69,6 +71,30 @@ def largest_difference(committed: Any, fresh: Any) -> float:
     if isinstance(committed, list) and isinstance(fresh, list):
         return max((largest_difference(a, b) for a, b in zip(committed, fresh, strict=False)), default=0.0)
     return float(abs(committed - fresh)) if _is_number(committed) and _is_number(fresh) else 0.0
+
+
+def wording(report: str) -> str:
+    """A report with its numbers taken out: what it says, without how much."""
+    return _NUMBER.sub("#", report)
+
+
+def reads_differently(committed: str, fresh: str) -> list[str]:
+    """The first line on which two reports differ in more than their numbers, if any."""
+    ours, theirs = wording(committed).split("\n"), wording(fresh).split("\n")
+    for line, (a, b) in enumerate(zip(ours, theirs, strict=False), start=1):
+        if a != b:
+            start = next(
+                (i for i, (x, y) in enumerate(zip(a, b, strict=False)) if x != y), min(len(a), len(b))
+            )
+            return [
+                f"the report reads differently with the recomputed numbers, from line {line}: "
+                f"committed '...{a[max(0, start - 40) : start + 60]}', recomputed '...{b[max(0, start - 40) : start + 60]}'"
+            ]
+    return (
+        []
+        if len(ours) == len(theirs)
+        else ["the report has a different number of lines with the recomputed numbers"]
+    )
 
 
 def files(results: dict[str, Any]) -> dict[str, str]:
@@ -86,13 +112,17 @@ def check(fresh: dict[str, Any], folder: Path) -> list[str]:
     found = differences(committed, fresh)
     try:
         expected = files(committed)
-    except (KeyError, TypeError, IndexError) as error:
+    except (KeyError, TypeError, IndexError, ValueError) as error:
         return [*found, f"results.json cannot be rendered: {error!r}"]
     found += [
         f"{name} is not what results.json gives. It is generated: run `pnpm research:ranker`."
         for name, text in expected.items()
         if name != "results.json" and (folder / name).read_text() != text
     ]
+    # Numbers that agree within the tolerance can still fall on two sides of a line the report
+    # draws: a verdict, a conclusion, the order of two rows. Then the words differ.
+    if not differences(committed, fresh):
+        found += reads_differently(expected["RESULTS.md"], render(fresh))
     return found
 
 

@@ -973,6 +973,12 @@
       "One turn is enough": 0.6845238095238095
     }
   },
+  "kind_sizes": {
+    "Several turns needed": 280,
+    "About time": 321,
+    "Needs outside knowledge": 92,
+    "One turn is enough": 840
+  },
   "seeds": [
     0.5851272015655578,
     0.5844748858447488,
@@ -1092,7 +1098,7 @@
   },
   "controls": {
     "scored_against_moved_labels": {
-      "answered": 0.01395955642530985,
+      "answered": 0.013176777560339203,
       "chance": 0.012690061488129081
     },
     "trained_on_moved_labels": {
@@ -1192,10 +1198,22 @@
       "answered": 0.4748858447488584
     }
   ],
+  "recency_range": {
+    "from": -0.4,
+    "to": 0.4,
+    "step": 0.02,
+    "lowest": 0.5799086757990868,
+    "highest": 0.5877364644487932
+  },
   "evidence_age": {
     "days": 90,
     "evidence": 0.5314893617021277,
-    "others": 0.49698169449073637
+    "others": 0.49698169449073637,
+    "difference": {
+      "mean": 0.03524130109897839,
+      "low": -0.010599104941175198,
+      "high": 0.08108170713913199
+    }
   },
   "hashing": {
     "correlation_with_bm25": 0.5936139868969895

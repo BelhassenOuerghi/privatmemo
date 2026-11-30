@@ -6,6 +6,7 @@ from ranker.metrics import (
     chance_all_in_top,
     cluster_interval,
     jackknife_interval,
+    mean_interval,
     paired_difference,
     worst_rank_of_evidence,
 )
@@ -42,6 +43,8 @@ def test_chance_is_what_a_random_order_gives():
     assert chance[:2] == pytest.approx([0.4, 0.4 * 3 / 9])
     assert chance_all_in_top(np.array([3]), np.array([10]), 2).tolist() == [0.0]
     assert chance[3] == 0.0
+    # A top k larger than the conversation is the whole conversation: certain, not more than certain.
+    assert chance_all_in_top(np.array([2, 1]), np.array([7, 3]), 10).tolist() == [1.0, 1.0]
     # And it is what shuffling gives: many random orders of one question with two evidence turns.
     rng = np.random.default_rng(0)
     labels = np.array([True, True] + [False] * 8)
@@ -93,6 +96,14 @@ def test_a_difference_the_conversations_disagree_on_is_not():
     difference = paired_difference(np.array([1, 1, 0, 1, 0, 1.0]), np.array([0, 0, 1, 1, 1, 1.0]), groups)
     assert difference.mean == pytest.approx(0)
     assert not difference.excludes_zero()
+
+
+def test_the_interval_of_a_mean_is_the_textbook_one():
+    interval = mean_interval(np.array([1.0, 2.0, 4.0, 7.0]))
+    half = 3.182446305284263 * np.std([1.0, 2.0, 4.0, 7.0], ddof=1) / 2
+    assert interval.mean == pytest.approx(3.5)
+    assert (interval.low, interval.high) == pytest.approx((3.5 - half, 3.5 + half))
+    assert np.isnan(mean_interval(np.array([2.0])).low)
 
 
 def test_the_jackknife_interval_of_a_mean_is_the_usual_interval_of_a_mean():

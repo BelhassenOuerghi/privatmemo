@@ -1,4 +1,9 @@
-"""Runs the whole evaluation and turns it into numbers (`results.json`) and prose (`RESULTS.md`)."""
+"""Runs the whole evaluation and turns it into numbers (`results.json`) and prose (`RESULTS.md`).
+
+Every sentence of the report that states a direction ("ahead", "negative", "more often") is
+chosen from the numbers, never written down. The same code run on other data must not print
+a sentence its numbers contradict.
+"""
 
 from __future__ import annotations
 
@@ -24,6 +29,7 @@ from .metrics import (
     chance_all_in_top,
     cluster_interval,
     jackknife_interval,
+    mean_interval,
     paired_difference,
     worst_rank_of_evidence,
 )
@@ -45,15 +51,16 @@ LEARNED = "Learned ranker"
 HEADLINE_CUT = 10
 APP_CUT = 4
 KINDS = {1: "Several turns needed", 2: "About time", 3: "Needs outside knowledge", 4: "One turn is enough"}
-#: Half a percentage point. A recomputed share may differ from the committed one by this much
-#: (see `__main__`), so the report does not call a difference established, or not, when its
-#: interval ends this close to zero. A check that passes then cannot have changed a verdict.
+#: Half a percentage point. With ten conversations an interval that ends this close to zero is
+#: not called either way: the report says "borderline".
 EDGE = 0.005
 #: Other settings of the ranker, run after the fact to show how much the result depends on them.
 OTHER_SETTINGS = ((5, 1.0), (100, 1.0), (20, 0.01), (20, 100.0))
 OLD_DAYS = 90
 #: Weights tried for recency, with the other three weights left as fitted.
 RECENCY_WEIGHTS = (-1.0, -0.4, 0.0, 0.4, 1.0, 2.0, 4.0)
+#: The range of recency weights over which the result is also swept finely, and the number of steps.
+FLAT, FLAT_STEPS = 0.4, 40
 LICENCE = (
     "Non-commercial use only. Derived from LoCoMo, which is licensed CC BY-NC 4.0. "
     "The MIT licence of this repository's code does not cover this file."
@@ -132,7 +139,7 @@ def compute(speaker: Features, text: Features) -> dict[str, Any]:
     """Every number the report shows, as plain data.
 
     `speaker` holds the scores of turns with the speaker's name in front, which is what the
-    benchmark reports and what everything here is about. `text` holds the scores of the bare
+    benchmark reports and what most of this is about. `text` holds the scores of the bare
     text, on which the main comparison is repeated.
     """
     features = speaker
@@ -182,7 +189,8 @@ def compute(speaker: Features, text: Features) -> dict[str, Any]:
             all_in_top(
                 worst_rank_of_evidence(
                     scores,
-                    shuffle_labels_within_questions(features, np.random.default_rng([seed, len(SEEDS)])),
+                    # A stream of its own: the shuffles used for training are numbered by fold, from 0.
+                    shuffle_labels_within_questions(features, np.random.default_rng([seed, 10_000])),
                     features.starts,
                     features.counts,
                 ),
@@ -243,17 +251,27 @@ def compute(speaker: Features, text: Features) -> dict[str, Any]:
         )
 
     # How much the result depends on the weight of recency: the other three weights stay as
-    # fitted on all conversations, and recency's is set by hand.
+    # fitted on all conversations, and recency's is set by hand. A few values for the table,
+    # and a fine sweep of the range around zero for its lowest and highest result.
     matrix = design_matrix(features)
-    recency_sweep = []
-    for value in RECENCY_WEIGHTS:
+
+    def with_recency(value: float) -> float:
         tried = everything.copy()
         tried[INPUTS.index("recency")] = value
         worst = worst_rank_of_evidence(matrix @ tried, features.labels, features.starts, features.counts)
-        recency_sweep.append({"recency": value, "answered": share(all_in_top(worst, HEADLINE_CUT))})
+        return share(all_in_top(worst, HEADLINE_CUT))
 
+    fine = [with_recency(-FLAT + 2 * FLAT * step / FLAT_STEPS) for step in range(FLAT_STEPS + 1)]
+
+    # Are the turns that hold an answer older than the rest? Per conversation, the share of
+    # evidence rows that are old minus the share of the other rows that are.
     rows = features.rows_of(answerable)
     old = features.column("age_days") > OLD_DAYS
+    older = []
+    for name in np.unique(features.conversations):
+        mine = rows & features.rows_of(features.conversations == name)
+        older.append(old[mine & features.labels].mean() - old[mine & ~features.labels].mean())
+
     kinds = {kind: label for kind, label in KINDS.items() if (features.categories == kind).any()}
     return {
         "licence": LICENCE,
@@ -280,6 +298,7 @@ def compute(speaker: Features, text: Features) -> dict[str, Any]:
             }
             for name, by_cut in answered.items()
         },
+        "kind_sizes": {label: int((features.categories == kind).sum()) for kind, label in kinds.items()},
         "seeds": [
             share((learned.worst_ranks[index] <= HEADLINE_CUT).astype(np.float64))
             for index in range(len(SEEDS))
@@ -288,11 +307,19 @@ def compute(speaker: Features, text: Features) -> dict[str, Any]:
         "ablations": ablations,
         "controls": controls,
         "sensitivity": sensitivity,
-        "recency_sweep": recency_sweep,
+        "recency_sweep": [{"recency": value, "answered": with_recency(value)} for value in RECENCY_WEIGHTS],
+        "recency_range": {
+            "from": -FLAT,
+            "to": FLAT,
+            "step": 2 * FLAT / FLAT_STEPS,
+            "lowest": float(min(fine)),
+            "highest": float(max(fine)),
+        },
         "evidence_age": {
             "days": OLD_DAYS,
             "evidence": float(old[rows & features.labels].mean()),
             "others": float(old[rows & ~features.labels].mean()),
+            "difference": _interval(mean_interval(np.array(older))),
         },
         "hashing": {
             "correlation_with_bm25": float(
@@ -359,6 +386,10 @@ def _weight(value: float) -> str:
     return f"{value:+.2f}"
 
 
+def _sign(value: float) -> str:
+    return "positive" if value > 0 else "negative" if value < 0 else "zero"
+
+
 def _table(head: list[str], rows: list[list[str]]) -> str:
     lines = ["| " + " | ".join(head) + " |", "| " + " | ".join("---" for _ in head) + " |"]
     lines += ["| " + " | ".join(row) + " |" for row in rows]
@@ -389,10 +420,8 @@ def render(results: dict[str, Any]) -> str:
     weights, controls, ablations = main["weights"], results["controls"], results["ablations"]
     own, age = results["app_inputs"], results["evidence_age"]
     conversations, fits = data["conversations"], data["conversations"] * len(setup["seeds"])
-    sweep = results["recency_sweep"]
-    mild = [entry["answered"] for entry in sweep if abs(entry["recency"]) <= 0.4]
-    gain = {k: (against[BM25][SUM][k]["mean"], against[BM25][LEARNED][k]["mean"]) for k in both}
-    smaller_on_text = bare["against"][BM25][LEARNED][head]["mean"] < against[BM25][LEARNED][head]["mean"]
+    sweep, flat = results["recency_sweep"], results["recency_range"]
+    fitted = weights["all_conversations"]
 
     comparisons = [
         (f"Learned ranker against {BM25}", against[BM25][LEARNED]),
@@ -407,8 +436,129 @@ def render(results: dict[str, Any]) -> str:
             return [_pct(source["methods"][name][k]["mean"]) for source in (main, bare) for k in both]
         return [_signed(source["against"][reference][name][k]) for source in (main, bare) for k in both]
 
-    sum_verdicts = {verdict(against[BM25][SUM][k]) for k in both}
-    learning = [verdict(against[SUM][LEARNED][k]) for k in both]
+    def verdicts(source: dict[str, Any], reference: str, name: str) -> list[str]:
+        """The verdicts at the app's cut and at the headline cut, in that order."""
+        return [verdict(source["against"][reference][name][k]) for k in both]
+
+    # ---- sentences that depend on how the numbers came out
+
+    smaller_on_text = bare["against"][BM25][LEARNED][head]["mean"] < against[BM25][LEARNED][head]["mean"]
+
+    sum_main, sum_bare = verdicts(main, BM25, SUM), verdicts(bare, BM25, SUM)
+    if sum_main == ["ahead", "ahead"]:
+        sum_heading = "**With the speaker's name, adding the two scores beats the best single method, and that takes no learning.**"
+    else:
+        sum_heading = "**Adding the two scores, with no learning, against the best single method, with the speaker's name.**"
+    if sum_bare == ["ahead", "ahead"]:
+        sum_on_text = "It holds on bare text as well"
+    elif "ahead" in sum_bare:
+        sum_on_text = "On bare text it holds at one of the two cuts only"
+    else:
+        sum_on_text = "It does not hold on bare text"
+
+    learn_main, learn_bare = verdicts(main, SUM, LEARNED), verdicts(bare, SUM, LEARNED)
+    if learn_main == ["level", "ahead"]:
+        learn_heading = f"**With the speaker's name, learning the weights adds to that at the top {HEADLINE_CUT} and not at the top {APP_CUT}, the cut the app uses.**"
+    elif learn_main == ["ahead", "ahead"]:
+        learn_heading = "**With the speaker's name, learning the weights adds to that at both cuts.**"
+    else:
+        learn_heading = (
+            "**What learning the weights adds on top of adding the scores, with the speaker's name.**"
+        )
+    # At the app's cut: which of the two does the work, the adding or the learning?
+    adding_does_it = sum_main[0] == "ahead" and learn_main[0] != "ahead"
+    learning_does_it = sum_bare[0] != "ahead" and learn_bare[0] == "ahead"
+    which = (
+        f" At the top {APP_CUT}, then, what gains over {BM25} is the adding when the speaker's name is there and the learning when it is not."
+        if adding_does_it and learning_does_it
+        else ""
+    )
+    same_way = all(
+        verdicts(main, reference, name) == verdicts(bare, reference, name)
+        for reference, name in ((BM25, LEARNED), (BM25, SUM), (SUM, LEARNED))
+    )
+
+    own_vs_model = [verdict(own["against"][MODEL][k]) for k in both]
+    if "ahead" not in own_vs_model:
+        own_heading = "**Learning the app's own two weights does no better than the sentence model alone.**"
+    else:
+        own_heading = "**The app's own two weights, learned.**"
+    own_recency = own["weights"]["recency"]
+    own_reading = (
+        " The gain over the hand-set weights comes from no longer rewarding recent turns, which is what the benchmark measured as the cost of the recency term."
+        if own_recency <= 0 and verdict(own["against"][HAND_SET_NAME][head]) == "ahead"
+        else ""
+    )
+    gap = methods[LEARNED][head]["mean"] - own["answered"][head]["mean"]
+    own_rest = (
+        f" The remaining {_points(gap).lstrip('+')} points to the full ranker ({_pct(methods[LEARNED][head]['mean'])}) come with the inputs the formula does not have, above all word matching."
+        if gap > 0
+        and abs(ablations["bm25"]["difference"]["mean"]) >= abs(ablations["hashing"]["difference"]["mean"])
+        else ""
+    )
+
+    recency = fitted["recency"]
+    recency_clear = weights["jackknife_high"]["recency"] < 0 or weights["jackknife_low"]["recency"] > 0
+    recency_matters_little = (
+        max(abs(ablations["recency"]["difference"][end]) for end in ("low", "high")) < 0.01
+        and flat["highest"] - flat["lowest"] < 0.01
+    )
+    if recency_clear and recency_matters_little:
+        recency_heading = f"**Recency gets a {_sign(recency)} weight, and the result hardly depends on it.**"
+    elif recency_matters_little:
+        recency_heading = "**The result hardly depends on the weight of recency.**"
+    else:
+        recency_heading = "**Recency.**"
+    extreme = sweep[-1]
+    if extreme["answered"] < flat["lowest"] - 0.02:
+        at_the_extreme = f"A large positive weight costs a great deal: {_pct(extreme['answered'])} at {_weight(extreme['recency'])}."
+    else:
+        at_the_extreme = f"At {_weight(extreme['recency'])} it is {_pct(extreme['answered'])}."
+    age_claim = {
+        "ahead": "Turns that hold an answer are more often old ones",
+        "behind": "Turns that hold an answer are more often recent ones",
+        "level": "Turns that hold an answer are not shown to be older than the rest, or more recent",
+        "edge": "Whether turns that hold an answer are older than the rest is borderline",
+    }[verdict(age["difference"])]
+
+    without_bm25, without_model = (
+        ablations["bm25"]["weights"]["hashing"],
+        ablations["model"]["weights"]["hashing"],
+    )
+    if fitted["hashing"] < 0 < without_bm25:
+        hashing_heading = "**Word hashing gets a negative weight next to BM25 and the sentence model, and a positive one without BM25.**"
+        hashing_reading = (
+            ' Next to both, the ranker uses it as a correction. The sign should not be read as "hashing hurts": leaving it out lowers the result.'
+            if ablations["hashing"]["difference"]["mean"] < 0
+            else " Next to both, the ranker uses it as a correction."
+        )
+    else:
+        hashing_heading = "**The weight of word hashing.**"
+        hashing_reading = ""
+
+    moved_weights = controls["trained_on_moved_labels"]["mean_weight"]
+    if max(abs(value) for value in moved_weights.values()) < 0.25 * min(
+        abs(value) for value in fitted.values()
+    ):
+        moved_reading = " So the weights above are not something the procedure produces from any labels."
+    else:
+        moved_reading = (
+            " These are not near zero, which has to be explained before the weights above can be trusted."
+        )
+
+    seen = controls["fitted_on_everything"]
+    if max(abs(seen["difference"][end]) for end in ("mean", "low", "high")) < 0.01:
+        seen_reading = " Having seen a conversation gains this ranker nothing: it has one weight per input and cannot memorise. It follows that no check on the scores could reveal a leak between conversations here. That no fit sees the conversation it then scores is a property of the code, and a test checks it on the rows that reach the solver."
+    else:
+        seen_reading = " Having seen a conversation changes the result, so a leak between conversations would show in the scores."
+
+    spread = max(results["seeds"]) - min(results["seeds"])
+    seed_reading = (
+        " The sampling of negatives hardly matters."
+        if spread < 0.005
+        else f" The seeds differ by {_points(spread).lstrip('+')} points."
+    )
+
     default_row = [
         f"{setup['negatives_per_question']} (as reported)",
         f"{setup['regularisation']:g} (as reported)",
@@ -419,16 +569,17 @@ def render(results: dict[str, Any]) -> str:
     blocks = [
         "# A learned ranker: results",
         "<!-- Generated by `pnpm research:ranker`. Edit the code in research/src/ranker, not this file. -->",
-        "The benchmark showed that plain word matching finds more than the sentence model on a public dataset, and that the app's hand-set recency term costs a great deal there. This asks what comes next. If the weights are learned from data instead of set by hand, what do they come out as? Does a combination of the methods beat the best single one on conversations it has not seen? And how much of that is the learning?",
+        "The retrieval benchmark compares single methods and one way of combining two of them. This asks what comes next. If the weights the app sets by hand are learned from data instead, what do they come out as? Does a combination of the methods beat the best single one on conversations it has not seen? And how much of that is the learning?",
         "## Read this first",
         _bullets(
             [
                 "**This is a ranker for raw conversation turns**, trained and tested on LoCoMo, the dataset of the retrieval benchmark. It is not in the app. The app ranks short statements extracted from messages, with an importance each, and none of that is in this data.",
                 f"**Held out means a whole conversation.** There are {conversations} conversations. Each is scored by a ranker fitted on the others, so no question is ever scored by a ranker that saw its conversation.",
-                "**One choice was made on this data, before this work, and it matters.** A turn is searched with the name of its speaker in front. The benchmark adopted that after seeing its first results. Everything here is reported for that presentation, and the main comparison is repeated on the bare text in a section of its own"
-                + (", where the gain is smaller." if smaller_on_text else "."),
+                "**One choice was made on this data, before this work, and it matters.** A turn is searched with the name of its speaker in front. The benchmark adopted that after seeing its first results. Most of what follows is reported for that presentation. The main comparison is repeated on the bare text in a section of its own"
+                + (", where the gain is smaller" if smaller_on_text else "")
+                + (", and the conclusions say which of them hold there." if not same_way else "."),
                 f"**The ranker's settings were not chosen on a result.** It is a logistic regression with scikit-learn's default regularisation and {setup['negatives_per_question']} sampled negatives per question, both fixed before the first run. A section below shows other settings, run afterwards.",
-                f"**Ten conversations are few.** The intervals are 95% intervals that take the conversations as the units (Student's t with {conversations - 1} degrees of freedom), as in the benchmark. A difference is called established when its interval is clear of zero by more than half a point, borderline when the interval ends within half a point of zero, and not established otherwise.",
+                f"**There are only {conversations} conversations.** The intervals are 95% intervals that take the conversations as the units (Student's t with {conversations - 1} degrees of freedom), as in the benchmark. A difference is called established when its interval is clear of zero by more than half a point, borderline when the interval ends within half a point of zero, and not established otherwise.",
                 "**Non-commercial use only.** The dataset is licensed CC BY-NC 4.0. The weights and results in this folder are derived from it, and the MIT licence of the code does not cover them.",
             ]
         ),
@@ -454,7 +605,7 @@ def render(results: dict[str, Any]) -> str:
                 ],
                 [
                     "Compared with",
-                    "The methods of the benchmark, recomputed here from the same scores (a test checks that they match the benchmark's own results at every cut), and one the benchmark does not have: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted.",
+                    "The methods of the benchmark, recomputed here from the same scores, and one the benchmark does not have: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted. Tests check the recomputed methods against every figure the benchmark publishes for them: all cuts with the speaker's name, and the top 10 on bare text.",
                 ],
             ],
         ),
@@ -501,7 +652,7 @@ def render(results: dict[str, Any]) -> str:
                 [f"Learned against {BM25}", *[_signed(own["against"][BM25][k]) for k in both]],
             ],
         ),
-        f"The learned weights are {_weight(own['weights']['model'])} for the sentence model and {_weight(own['weights']['recency'])} for recency.",
+        f"The learned weights are {_weight(own['weights']['model'])} for the sentence model and {_weight(own_recency)} for recency.",
         "## What the weights of the full ranker came out as",
         "One weight per input, fitted on all conversations. The three similarity scores are on the same footing (standardised within the question), so their weights can be compared with each other; recency runs from 0 to 1.",
         _table(
@@ -515,7 +666,7 @@ def render(results: dict[str, Any]) -> str:
             [
                 [
                     INPUT_NAMES[name],
-                    _weight(weights["all_conversations"][name]),
+                    _weight(fitted[name]),
                     f"{_weight(weights['jackknife_low'][name])} to {_weight(weights['jackknife_high'][name])}",
                     f"{weights['held_out_same_sign'][name]:.0%}",
                     str(weights["single_conversation_same_sign"][name]),
@@ -523,7 +674,7 @@ def render(results: dict[str, Any]) -> str:
                 for name in setup["inputs"]
             ],
         ),
-        f"The interval is a jackknife over the {conversations} conversations. The held-out fits share all but one of their conversations, so that they agree says little; the fits on one conversation alone share nothing. These weights are what one would use. They are not themselves evaluated on anything: the held-out results above are the estimate of how they do.",
+        f"The interval is a jackknife over the {conversations} conversations. The held-out fits share all but one of their conversations, so their column says little; the fits on one conversation alone share nothing. These weights are what one would use. They are not themselves evaluated on anything: the held-out results above are the estimate of how they do.",
         "## What each input contributes",
         f"The ranker fitted again without one input, held out the same way. The difference is to the full ranker, at the top {HEADLINE_CUT}.",
         _table(
@@ -533,11 +684,12 @@ def render(results: dict[str, Any]) -> str:
                 for name, entry in ablations.items()
             ],
         ),
-        f"The app's formula gives recency a positive weight and the fit gives it a negative one, so its weight is also set by hand here, with the other three left as fitted on all conversations. Having seen a conversation gains this ranker nothing (see the checks), so these are comparable with the held-out results. At the top {HEADLINE_CUT}:",
+        f"The app's formula gives recency a positive weight, and the fit gives it {_weight(recency)}. So its weight is also set by hand here, with the other three left as fitted on all conversations. These rankers have seen the conversations they are scored on; the checks below say how much that is worth for this ranker. At the top {HEADLINE_CUT}:",
         _table(
             ["Weight of recency", *[_weight(entry["recency"]) for entry in sweep]],
             [["Answered", *[_pct(entry["answered"]) for entry in sweep]]],
         ),
+        f"Between {_weight(flat['from'])} and {_weight(flat['to'])}, in steps of {flat['step']:.2f}, the lowest result is {_pct(flat['lowest'])} and the highest {_pct(flat['highest'])}.",
         "## Without the speaker's name",
         "The same evaluation on the bare text of each turn. The benchmark's first results were on bare text, and it added the speaker's name after seeing them, so this is the presentation that was not chosen on the data.",
         _table(
@@ -548,11 +700,35 @@ def render(results: dict[str, Any]) -> str:
             ],
             [
                 [BM25, *presentations(BM25)],
+                [MODEL, *presentations(MODEL)],
                 ["Scores added, no learning", *presentations(SUM)],
                 [LEARNED, *presentations(LEARNED)],
                 [f"Learned ranker against {BM25}", *presentations(LEARNED, BM25)],
                 [f"Scores added against {BM25}", *presentations(SUM, BM25)],
                 ["Learned ranker against the scores added", *presentations(LEARNED, SUM)],
+            ],
+        ),
+        "Is the difference established?",
+        _table(
+            [
+                "",
+                *[f"With the speaker, k = {k}" for k in both],
+                *[f"Text only, k = {k}" for k in both],
+            ],
+            [
+                [
+                    label,
+                    *[
+                        IN_A_CELL[word]
+                        for source in (main, bare)
+                        for word in verdicts(source, reference, name)
+                    ],
+                ]
+                for label, reference, name in (
+                    (f"Learned ranker against {BM25}", BM25, LEARNED),
+                    (f"Scores added against {BM25}", BM25, SUM),
+                    ("Learned ranker against the scores added", SUM, LEARNED),
+                )
             ],
         ),
         "The weights fitted on bare text, next to those above:",
@@ -590,14 +766,18 @@ def render(results: dict[str, Any]) -> str:
         _bullets(
             [
                 f"**Scored against labels moved to random turns.** The real held-out scores, with the evidence of every question moved to random turns of its conversation before scoring. No ranker can find evidence that was placed at random, so this has to come out at chance. It gives {_pct(controls['scored_against_moved_labels']['answered'])} at the top {HEADLINE_CUT}; chance is {_pct(controls['scored_against_moved_labels']['chance'])}. This checks the scoring, not the fitting.",
-                f"**Trained on labels moved to random turns.** Every fit gets its own shuffle. Averaged over the {controls['trained_on_moved_labels']['fits']} fits the weights are {', '.join(f'{value:+.3f}' for value in controls['trained_on_moved_labels']['mean_weight'].values())}, in the order of the table above, against {', '.join(_weight(value) for value in weights['all_conversations'].values())} with the real labels. No single weight is larger than {controls['trained_on_moved_labels']['largest_weight']:.2f}, and a weight has its real sign in {', '.join(f'{value:.0%}' for value in controls['trained_on_moved_labels']['same_sign_as_real'].values())} of the fits. So the weights above are not something the procedure produces from any labels. The share of questions such a ranker answers is not a meaningful figure: weights near zero still rank by some direction, and over the fits the share runs from {_pct(controls['trained_on_moved_labels']['answered_lowest'])} to {_pct(controls['trained_on_moved_labels']['answered_highest'])} (median {_pct(controls['trained_on_moved_labels']['answered_median'])}).",
+                f"**Trained on labels moved to random turns.** Every fit gets its own shuffle. Averaged over the {controls['trained_on_moved_labels']['fits']} fits the weights are {', '.join(f'{value:+.3f}' for value in moved_weights.values())}, in the order of the table above, against {', '.join(_weight(value) for value in fitted.values())} with the real labels. No single weight is larger than {controls['trained_on_moved_labels']['largest_weight']:.2f}, and a weight has its real sign in {', '.join(f'{value:.0%}' for value in controls['trained_on_moved_labels']['same_sign_as_real'].values())} of the fits."
+                + moved_reading
+                + f" The share of questions such a ranker answers is not a meaningful figure: a ranker with small weights still ranks by some direction, and over the fits the share runs from {_pct(controls['trained_on_moved_labels']['answered_lowest'])} to {_pct(controls['trained_on_moved_labels']['answered_highest'])} (median {_pct(controls['trained_on_moved_labels']['answered_median'])}).",
                 f"**An input of pure noise.** Added as a fifth input, it gets a weight of {controls['noise_input']['noise_weight_mean']:+.3f} on average (at most {controls['noise_input']['noise_weight_largest']:.3f} in size in any fit), and the result at the top {HEADLINE_CUT} is {_pct(controls['noise_input']['answered'])}, against {_pct(methods[LEARNED][head]['mean'])} without it.",
-                f"**Fitted and scored on the same conversations.** {_pct(controls['fitted_on_everything']['answered'])} at the top {HEADLINE_CUT}, against {_pct(methods[LEARNED][head]['mean'])} held out: {_signed(controls['fitted_on_everything']['difference'])}. Four weights cannot memorise a conversation, so having seen it gains nothing. It follows that no check on the scores could reveal a leak between conversations here. That no fit sees the conversation it then scores is a property of the code, and a test checks it on the rows that reach the solver.",
-                f"**The seed.** At the top {HEADLINE_CUT}, the {len(results['seeds'])} seeds give {', '.join(_pct(value) for value in results['seeds'])}. The sampling of negatives hardly matters.",
+                f"**Fitted and scored on the same conversations.** {_pct(seen['answered'])} at the top {HEADLINE_CUT}, against {_pct(methods[LEARNED][head]['mean'])} held out: {_signed(seen['difference'])}."
+                + seen_reading,
+                f"**The seed.** At the top {HEADLINE_CUT}, the {len(results['seeds'])} seeds give {', '.join(_pct(value) for value in results['seeds'])}."
+                + seed_reading,
             ]
         ),
         "## By kind of question",
-        f"All evidence in the top {HEADLINE_CUT}. No intervals: the smallest group has fewer than a hundred questions.",
+        f"All evidence in the top {HEADLINE_CUT}. No intervals: the smallest group has {min(results['kind_sizes'].values())} questions.",
         _table(
             ["Method", *results["by_kind"][order[0]]],
             [[name, *[_pct(value) for value in results["by_kind"][name].values()]] for name in order],
@@ -605,34 +785,23 @@ def render(results: dict[str, Any]) -> str:
         "## What this shows, and what it does not",
         _bullets(
             [
+                sum_heading
+                + f" BM25 and the sentence model, each standardised within the question and added with equal weights, against {BM25}: {_judged(against[BM25][SUM][app])} at the top {APP_CUT} and {_judged(against[BM25][SUM][head])} at the top {HEADLINE_CUT}. The benchmark's rank fusion of the same two methods is {_judged(against[BM25][FUSION][app])} and {_judged(against[BM25][FUSION][head])}. What separates the two is that one adds scores and the other adds ranks. {sum_on_text}, where the same sum is {_judged(bare['against'][BM25][SUM][app])} and {_judged(bare['against'][BM25][SUM][head])}.",
+                learn_heading
+                + f" The learned ranker against the scores added: {_judged(against[SUM][LEARNED][app])} at the top {APP_CUT} and {_judged(against[SUM][LEARNED][head])} at the top {HEADLINE_CUT}. Against {BM25} it is {_judged(against[BM25][LEARNED][app])} and {_judged(against[BM25][LEARNED][head])}. Of that gain over {BM25}, the plain sum has {_points(against[BM25][SUM][app]['mean'])} of {_points(against[BM25][LEARNED][app]['mean'])} points at the top {APP_CUT} and {_points(against[BM25][SUM][head]['mean'])} of {_points(against[BM25][LEARNED][head]['mean'])} at the top {HEADLINE_CUT}.",
                 (
-                    "**Adding the two scores beats the best single method, and that takes no learning.**"
-                    if sum_verdicts == {"ahead"}
-                    else "**Adding the two scores, with no learning, against the best single method.**"
+                    "**On bare text the same comparisons come out the same way.**"
+                    if same_way
+                    else "**On bare text the same comparisons come out differently.**"
                 )
-                + f" BM25 and the sentence model, each standardised within the question and added with equal weights, against {BM25}: {_judged(against[BM25][SUM][app])} at the top {APP_CUT} and {_judged(against[BM25][SUM][head])} at the top {HEADLINE_CUT}. The benchmark's rank fusion of the same two methods is {_judged(against[BM25][FUSION][app])} and {_judged(against[BM25][FUSION][head])}. What separates the two is that one adds scores and the other adds ranks.",
-                (
-                    "**Learning the weights adds a little on top, and nothing at the cut the app uses.**"
-                    if learning == ["level", "ahead"]
-                    else "**What learning the weights adds on top of adding the scores.**"
-                )
-                + f" The learned ranker against the scores added: {_judged(against[SUM][LEARNED][app])} at the top {APP_CUT} and {_judged(against[SUM][LEARNED][head])} at the top {HEADLINE_CUT}. Against {BM25} it is {_judged(against[BM25][LEARNED][app])} and {_judged(against[BM25][LEARNED][head])}. Of that gain over {BM25}, the plain sum already has {_points(gain[app][0])} of {_points(gain[app][1])} points at the top {APP_CUT} and {_points(gain[head][0])} of {_points(gain[head][1])} at the top {HEADLINE_CUT}.",
-                f"**The presentation matters.** On bare text the learned ranker against {BM25} is {_judged(bare['against'][BM25][LEARNED][app])} at the top {APP_CUT} and {_judged(bare['against'][BM25][LEARNED][head])} at the top {HEADLINE_CUT}. Adding the scores without learning is {_judged(bare['against'][BM25][SUM][app])} and {_judged(bare['against'][BM25][SUM][head])} there, and the learned ranker against that sum is {_judged(bare['against'][SUM][LEARNED][app])} and {_judged(bare['against'][SUM][LEARNED][head])}. The sentence model is far weaker on bare text ({_pct(bare['methods'][MODEL][head]['mean'])} against {_pct(methods[MODEL][head]['mean'])} at the top {HEADLINE_CUT}), and the fitted weights follow: {_weight(bare['weights']['all_conversations']['model'])} for the model and {_weight(bare['weights']['all_conversations']['bm25'])} for BM25, where with the speaker they are {_weight(weights['all_conversations']['model'])} and {_weight(weights['all_conversations']['bm25'])}. One reading, from two presentations only: equal weights suit two scores of similar quality, and learning matters more when one of them is much the weaker.",
-                (
-                    "**Learning the app's own two weights recovers the sentence model, no more.**"
-                    if verdict(own["against"][MODEL][head]) in ("level", "edge")
-                    else "**The app's own two weights, learned.**"
-                )
-                + f" On the inputs the app's formula has, the learned ranker answers {_pct(own['answered'][head]['mean'])} at the top {HEADLINE_CUT}: {_judged(own['against'][HAND_SET_NAME][head])} against the hand-set weights, {_judged(own['against'][MODEL][head])} against the sentence model alone, and {_judged(own['against'][BM25][head])} against {BM25}. At the top {APP_CUT} the comparison with the sentence model alone is {_judged(own['against'][MODEL][app])}. Its weight for recency is {_weight(own['weights']['recency'])}: the gain over the hand-set weights comes from no longer rewarding recent turns, which is what the benchmark measured as the cost of the recency term. The rest of the distance to the full ranker ({_pct(methods[LEARNED][head]['mean'])}) comes from word matching, an input the formula does not have.",
-                (
-                    "**Recency gets a small negative weight, and the result hardly depends on it.**"
-                    if weights["jackknife_high"]["recency"] < 0
-                    and abs(ablations["recency"]["difference"]["mean"]) < 0.01
-                    else "**Recency.**"
-                )
-                + f" In the full ranker its weight is {_weight(weights['all_conversations']['recency'])} ({_weight(weights['jackknife_low']['recency'])} to {_weight(weights['jackknife_high']['recency'])}), with the same sign in {weights['single_conversation_same_sign']['recency']} of the {conversations} fits on one conversation alone. Leaving it out changes the result at the top {HEADLINE_CUT} by {_signed(ablations['recency']['difference'])} points, and any weight from -0.4 to +0.4 gives {_pct(min(mild))} to {_pct(max(mild))}. A large positive weight does harm: {_pct(sweep[-1]['answered'])} at {_weight(sweep[-1]['recency'])}. In this dataset a turn that holds an answer is slightly more often an old one: {_pct(age['evidence'])} of them are more than {age['days']} days before the last session, against {_pct(age['others'])} of the other turns. That is a fact about this dataset, where the questions were written about the whole of a conversation.",
-                f'**Word hashing gets a negative weight although it is useful on its own.** Its weight is {_weight(ablations["bm25"]["weights"]["hashing"])} when BM25 is left out, {_weight(ablations["model"]["weights"]["hashing"])} when the sentence model is left out, and {_weight(weights["all_conversations"]["hashing"])} next to both. Its standardised score correlates at {results["hashing"]["correlation_with_bm25"]:.2f} with that of BM25. Next to BM25 and the model the ranker uses it as a correction, and leaving it out changes the result by {_signed(ablations["hashing"]["difference"])} points. The sign should not be read as "hashing hurts".',
-                "**What it does not show:** that any of these weights are right for the app. The app's memories are short extracted statements, not turns; they carry an importance, which this data does not have; and whether recent things matter more to a person talking to a companion is not something a dataset of two characters chatting can settle. What does carry over is the order of the questions to ask. Whether the app's recall should add a word-matching score to the model's is the first, and it needs no learning. Answering it for the app needs data of the app's own kind, which needs the part of the benchmark that extracts memories with a model.",
+                + f" The learned ranker against {BM25} is {_judged(bare['against'][BM25][LEARNED][app])} at the top {APP_CUT} and {_judged(bare['against'][BM25][LEARNED][head])} at the top {HEADLINE_CUT}, and against the scores added it is {_judged(bare['against'][SUM][LEARNED][app])} and {_judged(bare['against'][SUM][LEARNED][head])}.{which} The sentence model alone answers {_pct(bare['methods'][MODEL][head]['mean'])} on bare text and {_pct(methods[MODEL][head]['mean'])} with the speaker's name, at the top {HEADLINE_CUT}. The fitted weights are {_weight(bare['weights']['all_conversations']['model'])} for the model and {_weight(bare['weights']['all_conversations']['bm25'])} for BM25 on bare text, and {_weight(fitted['model'])} and {_weight(fitted['bm25'])} with the speaker's name.",
+                own_heading
+                + f" On the inputs the app's formula has, the learned ranker answers {_pct(own['answered'][head]['mean'])} at the top {HEADLINE_CUT}: {_judged(own['against'][HAND_SET_NAME][head])} against the hand-set weights, {_judged(own['against'][MODEL][head])} against the sentence model alone, and {_judged(own['against'][BM25][head])} against {BM25}. At the top {APP_CUT} the comparison with the sentence model alone is {_judged(own['against'][MODEL][app])}. Its weight for recency is {_weight(own_recency)}.{own_reading}{own_rest}",
+                recency_heading
+                + f" In the full ranker its weight is {_weight(recency)} ({_weight(weights['jackknife_low']['recency'])} to {_weight(weights['jackknife_high']['recency'])}), with the same sign in {weights['single_conversation_same_sign']['recency']} of the {conversations} fits on one conversation alone. Leaving it out changes the result at the top {HEADLINE_CUT} by {_signed(ablations['recency']['difference'])} points, and with the weight anywhere from {_weight(flat['from'])} to {_weight(flat['to'])} the result stays between {_pct(flat['lowest'])} and {_pct(flat['highest'])}. {at_the_extreme} {age_claim}: {_pct(age['evidence'])} of them are more than {age['days']} days before the last session, against {_pct(age['others'])} of the other turns, and with the conversations as the units the difference is {_judged(age['difference'])}. The questions of this dataset are about the whole of a conversation, not about its latest part.",
+                hashing_heading
+                + f" Its weight is {_weight(without_bm25)} when BM25 is left out, {_weight(without_model)} when the sentence model is left out, and {_weight(fitted['hashing'])} next to both. Its standardised score correlates at {results['hashing']['correlation_with_bm25']:.2f} with that of BM25. Leaving it out changes the result by {_signed(ablations['hashing']['difference'])} points.{hashing_reading}",
+                "**What it does not show:** that any of these weights are right for the app. The app's memories are short extracted statements, not turns; they carry an importance, which this data does not have; and whether recent things matter more to a person talking to a companion is not something a dataset of two characters chatting can settle. What does carry over is the order of the questions to ask. Whether the app's recall should add a word-matching score to the model's is the first, and trying it needs no fitting. Answering it for the app needs data of the app's own kind, which needs the part of the benchmark that extracts memories with a model.",
             ]
         ),
     ]

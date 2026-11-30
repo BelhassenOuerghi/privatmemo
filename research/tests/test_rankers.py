@@ -51,6 +51,26 @@ def test_a_tie_in_the_fusion_goes_to_the_turn_the_first_ranking_prefers_as_in_th
     assert order_of(reciprocal_rank_fusion(second, first, np.array([0]), np.array([3]))) == [0, 2, 1]
 
 
+def fuse(rankings: list[list[int]], k: int = 60) -> list[int]:
+    """A line-by-line port of `fuse` in apps/web/benchmark/retrievers.ts."""
+    scores: dict[int, float] = {}
+    for ranking in rankings:
+        for position, turn in enumerate(ranking):
+            scores[turn] = scores.get(turn, 0) + 1 / (k + position + 1)
+    order = {turn: position for position, turn in enumerate(rankings[0])}
+    return sorted(scores, key=lambda turn: (-scores[turn], order[turn]))
+
+
+def test_rank_fusion_gives_the_order_of_the_benchmarks_own_function_on_scores_full_of_ties():
+    rng = np.random.default_rng(3)
+    for turns in (2, 5, 17, 60):
+        for _ in range(40):
+            # Few distinct values, so that there are ties within each ranking and between the fused scores.
+            first, second = rng.integers(0, 4, turns).astype(float), rng.integers(0, 4, turns).astype(float)
+            fused = reciprocal_rank_fusion(first, second, np.array([0]), np.array([turns]))
+            assert order_of(fused) == fuse([order_of(first), order_of(second)])
+
+
 def test_rank_fusion_is_done_inside_each_question():
     first = np.array([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
     second = np.array([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
