@@ -254,6 +254,18 @@ describe('what matching words would change in recall', () => {
     expect(relevantInTop(asked[0] as Asked, 'model', 2)).toBe(2);
     // The ambiguous memory scores highest and is not there to take the first place.
     expect(relevantInTop(asked[1] as Asked, 'model', 1)).toBe(1);
+    // Asked for, it is kept and marked, and then it does take the first place.
+    const all = ask(
+      [
+        candidate('second', 'a', 0.1, false),
+        candidate('second', 'b', 0.95, false, { ambiguous: true }),
+        candidate('second', 'c', 0.7, true),
+      ],
+      { withAmbiguous: true },
+    );
+    expect(all[0]?.candidates.map((item) => item.ambiguous)).toEqual([false, true, false]);
+    expect(relevantInTop(all[0] as Asked, 'model', 1)).toBe(0);
+    expect(handedOver(all[0] as Asked, 'floor', 0.3, 4).filter((item) => item.ambiguous)).toHaveLength(1);
   });
 
   it('hands over what passes the floor, best first, and at most k', () => {

@@ -221,7 +221,7 @@ The model was trained on English. Below are six memories and four messages that 
 
 ## 5. Would matching words help recall?
 
-Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Most of them were written to share no word with the memory they bear on; the direct questions mostly do share one. The retrieval benchmark asks the same on a public dataset, in its section on extracted statements.
+Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Of the relevant memories, 2 of 24 share a word with their message among the messages about something a memory bears on, and 9 of 12 among the direct questions. A word here is what the app's tokenizer keeps: stemmed, and not a stop word. The retrieval benchmark asks the same question on a public dataset, in its section on extracted statements.
 
 Pairs that nobody could label with confidence are left out, as in the sections above: 16 pairs. That leaves 33 messages with a relevant memory, 36 relevant memories in all, and 4 messages with none.
 
@@ -242,19 +242,22 @@ For each message the memories are ordered three ways: by the sentence model, by 
 
 The app does not hand over the first 4 as they come. It first drops every memory whose similarity is under 0.30, the cut-off of section 1, and that is where relevant memories are lost. Two scores added have no such floor. One way to give word matching a say is to let a memory through when it passes the floor or shares a word with the message, and to order what is left by the two scores added. **That rule is not in the app.** It is tried here to see what it would hand over.
 
-| Messages                               | A memory is let through                                                      | Relevant memories handed over | Messages left with nothing relevant | Irrelevant memories handed over |
-| -------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------- | ----------------------------------- | ------------------------------- |
-| About something a memory bears on (21) | As the app does: similarity of at least 0.30, ordered by similarity          | 18 of 24                      | 6 of 21                             | 0                               |
-| About something a memory bears on (21) | Also when it shares a word with the message, ordered by the two scores added | 18 of 24                      | 6 of 21                             | 1                               |
-| Asking for the memory itself (12)      | As the app does: similarity of at least 0.30, ordered by similarity          | 10 of 12                      | 2 of 12                             | 1                               |
-| Asking for the memory itself (12)      | Also when it shares a word with the message, ordered by the two scores added | 12 of 12                      | 0 of 12                             | 3                               |
-| With no relevant memory (4)            | As the app does: similarity of at least 0.30, ordered by similarity          |                               |                                     | 0                               |
-| With no relevant memory (4)            | Also when it shares a word with the message, ordered by the two scores added |                               |                                     | 2                               |
+No message has more than 3 memories let through by either rule, so the cut at 4 never applies here. The order of what is let through, which in the app also has recency and importance in it, therefore cannot change these counts: what is measured is the gate.
+
+| Messages                               | A memory is let through                             | Relevant memories handed over | Messages left with nothing relevant | Irrelevant memories handed over |
+| -------------------------------------- | --------------------------------------------------- | ----------------------------- | ----------------------------------- | ------------------------------- |
+| About something a memory bears on (21) | As the app does: with a similarity of at least 0.30 | 18 of 24                      | 6 of 21                             | 0                               |
+| About something a memory bears on (21) | Also when it shares a word with the message         | 18 of 24                      | 6 of 21                             | 1                               |
+| Asking for the memory itself (12)      | As the app does: with a similarity of at least 0.30 | 10 of 12                      | 2 of 12                             | 1                               |
+| Asking for the memory itself (12)      | Also when it shares a word with the message         | 12 of 12                      | 0 of 12                             | 3                               |
+| With no relevant memory (4)            | As the app does: with a similarity of at least 0.30 |                               |                                     | 0                               |
+| With no relevant memory (4)            | Also when it shares a word with the message         |                               |                                     | 2                               |
 
 - **The order alone, at the top 4:** the sentence model puts 36 of the 36 relevant memories among the first 4, and the two scores added 36. There are only 20 memories to choose from, so the first 4 are a large part of them and this says little.
 - **What the app hands over:** with its floor, 28 of the 36 relevant memories, and 8 of the 33 messages get nothing relevant. The floor is where relevant memories are lost here, not the order.
 - **Letting a shared word through as well** hands over 30 relevant memories, 2 more, and 6 irrelevant ones, 5 more. By kind of message, the table shows where.
-- These are counts on 36 hand-written pairs. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.
+- **Memories nobody could label** are left out of the counts above. Kept in, the app's rule hands over 7 of them and the other rule 7.
+- These are counts on 37 hand-written messages with 36 relevant memories between them. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.
 
 ## Values in the code
 

@@ -10,6 +10,8 @@ export type Order = (typeof ORDERS)[number];
 export interface Candidate {
   memory: string;
   relevant: boolean;
+  /** Nobody could say with confidence whether this memory bears on the message. */
+  ambiguous: boolean;
   scores: Record<Order, number>;
 }
 
@@ -27,13 +29,16 @@ export interface Asked {
  * over the candidates and added with equal weights, as in the benchmark.
  *
  * `pairs` holds every message against every memory. Pairs that nobody could label with
- * confidence are left out, as they are in every other rule of the calibration: they would
- * otherwise compete as irrelevant memories. Messages are told apart by their text.
+ * confidence are left out unless asked for, as they are in every other rule of the
+ * calibration: they would otherwise compete as irrelevant memories. Messages are told apart by
+ * their text.
  */
-export function ask(pairs: readonly MessagePair[]): Asked[] {
+export function ask(pairs: readonly MessagePair[], options: { withAmbiguous?: boolean } = {}): Asked[] {
   const byMessage = new Map<string, MessagePair[]>();
   for (const pair of pairs) {
-    if (!pair.ambiguous) byMessage.set(pair.message, [...(byMessage.get(pair.message) ?? []), pair]);
+    if (options.withAmbiguous || !pair.ambiguous) {
+      byMessage.set(pair.message, [...(byMessage.get(pair.message) ?? []), pair]);
+    }
   }
   return [...byMessage].map(([message, kept]) => {
     const model = kept.map((pair) => pair.score);
@@ -48,6 +53,7 @@ export function ask(pairs: readonly MessagePair[]): Asked[] {
       candidates: kept.map((pair, index) => ({
         memory: pair.memory,
         relevant: pair.positive,
+        ambiguous: pair.ambiguous,
         scores: {
           model: model[index] ?? 0,
           words: words[index] ?? 0,
@@ -86,9 +92,12 @@ export type Rule = (typeof RULES)[number];
 /**
  * What a rule hands over for a message: the memories it lets through, best first, cut at k.
  *
- * `floor` is what the app does: a memory needs a similarity of at least `floor`, and the rest
- * are ordered by similarity. `floor or a shared word` is not in the app. It also lets a memory
- * through when it shares a word with the message, and orders by the two scores added.
+ * `floor` is the app's gate: a memory needs a similarity of at least `floor`. What passes is
+ * ordered here by similarity; the app's own order also has recency and importance in it, which
+ * these sentences do not have. `floor or a shared word` is not in the app. It also lets a
+ * memory through when it shares a word with the message, a word being what the app's tokenizer
+ * keeps: stemmed, and not a stop word. It orders by the two scores added. The order matters
+ * only where more than k memories are let through.
  */
 export function handedOver(asked: Asked, rule: Rule, floor: number, k: number): Candidate[] {
   const order: Order = rule === 'floor' ? 'model' : 'added';

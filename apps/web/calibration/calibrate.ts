@@ -459,8 +459,8 @@ const orderNames: Record<Order, string> = {
   added: 'The two scores added',
 };
 const ruleNames: Record<Rule, string> = {
-  floor: `As the app does: similarity of at least ${f2(floor)}, ordered by similarity`,
-  'floor or a shared word': `Also when it shares a word with the message, ordered by the two scores added`,
+  floor: `As the app does: with a similarity of at least ${f2(floor)}`,
+  'floor or a shared word': 'Also when it shares a word with the message',
 };
 const withRelevant = asked.filter((message) => message.candidates.some((candidate) => candidate.relevant));
 const withoutRelevant = asked.filter(
@@ -487,13 +487,37 @@ const given = (rows: typeof asked, rule: Rule) => {
 };
 /** Over all messages. The messages left with nothing relevant are counted among those that have a relevant memory. */
 const everything = (rule: Rule) => ({ ...given(asked, rule), nothing: given(withRelevant, rule).nothing });
+/** The most memories any one message has let through, by either rule: whether the cut at TOP ever applies. */
+const mostLetThrough = Math.max(
+  ...RULES.flatMap((rule) =>
+    ask(sentence.measured.recall, { withAmbiguous: true }).map(
+      (message) => handedOver(message, rule, floor, Number.POSITIVE_INFINITY).length,
+    ),
+  ),
+);
+/** Memories nobody could label for their message that a rule would hand over all the same. */
+const ambiguousHandedOver = (rule: Rule) =>
+  ask(sentence.measured.recall, { withAmbiguous: true }).reduce(
+    (sum, message) =>
+      sum + handedOver(message, rule, floor, TOP).filter((candidate) => candidate.ambiguous).length,
+    0,
+  );
+/** Of the relevant memories of some messages, how many share a word with their message. */
+const sharingAWord = (rows: typeof asked) =>
+  rows.reduce(
+    (sum, message) =>
+      sum + message.candidates.filter((candidate) => candidate.relevant && candidate.scores.words > 0).length,
+    0,
+  );
+const [indirect, direct] = kindsOfMessage.map((kind) => kind.rows) as [typeof asked, typeof asked];
+const lostToTheFloor = inTop(withRelevant, 'model', TOP) > everything('floor').relevant;
 const difference = {
   relevant: everything('floor or a shared word').relevant - everything('floor').relevant,
   irrelevant: everything('floor or a shared word').irrelevant - everything('floor').irrelevant,
 };
 say(
   '## 5. Would matching words help recall?',
-  `Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Most of them were written to share no word with the memory they bear on; the direct questions mostly do share one. The retrieval benchmark asks the same on a public dataset, in its section on extracted statements.`,
+  `Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Of the relevant memories, ${sharingAWord(indirect)} of ${relevantOf(indirect)} share a word with their message among the messages about something a memory bears on, and ${sharingAWord(direct)} of ${relevantOf(direct)} among the direct questions. A word here is what the app's tokenizer keeps: stemmed, and not a stop word. The retrieval benchmark asks the same question on a public dataset, in its section on extracted statements.`,
   `Pairs that nobody could label with confidence are left out, as in the sections above: ${count(ambiguousRecall.length, 'pair', 'pairs')}. That leaves ${count(withRelevant.length, 'message', 'messages')} with a relevant memory, ${relevantOf(withRelevant)} relevant memories in all, and ${count(withoutRelevant.length, 'message', 'messages')} with none.`,
   '### The order alone',
   `For each message the memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised over the memories and added with equal weights, as in the benchmark. Memories with the same score share the places they tie for, so a count can have a fraction.`,
@@ -514,7 +538,10 @@ say(
     ),
   ),
   '### What is handed over',
-  `The app does not hand over the first ${TOP} as they come. It first drops every memory whose similarity is under ${f2(floor)}, the cut-off of section 1, and that is where relevant memories are lost. Two scores added have no such floor. One way to give word matching a say is to let a memory through when it passes the floor or shares a word with the message, and to order what is left by the two scores added. **That rule is not in the app.** It is tried here to see what it would hand over.`,
+  `The app does not hand over the first ${TOP} as they come. It first drops every memory whose similarity is under ${f2(floor)}, the cut-off of section 1${lostToTheFloor ? ', and that is where relevant memories are lost' : ''}. Two scores added have no such floor. One way to give word matching a say is to let a memory through when it passes the floor or shares a word with the message, and to order what is left by the two scores added. **That rule is not in the app.** It is tried here to see what it would hand over.`,
+  mostLetThrough <= TOP
+    ? `No message has more than ${mostLetThrough} memories let through by either rule, so the cut at ${TOP} never applies here. The order of what is let through, which in the app also has recency and importance in it, therefore cannot change these counts: what is measured is the gate.`
+    : `Some message has ${mostLetThrough} memories let through, more than the ${TOP} that are taken, so the order decides which are handed over. Here that order is the similarity, or the two scores added; the app's own order also has recency and importance in it.`,
   table(
     [
       'Messages',
@@ -549,7 +576,8 @@ say(
     `- **The order alone, at the top ${TOP}:** the sentence model puts ${some(inTop(withRelevant, 'model', TOP))} of the ${relevantOf(withRelevant)} relevant memories among the first ${TOP}, and the two scores added ${some(inTop(withRelevant, 'added', TOP))}. There are only ${Object.keys(data.memories).length} memories to choose from, so the first ${TOP} are a large part of them and this says little.`,
     `- **What the app hands over:** with its floor, ${everything('floor').relevant} of the ${relevantOf(withRelevant)} relevant memories, and ${everything('floor').nothing} of the ${withRelevant.length} messages get nothing relevant.${inTop(withRelevant, 'model', TOP) > everything('floor').relevant ? ' The floor is where relevant memories are lost here, not the order.' : ''}`,
     `- **Letting a shared word through as well** hands over ${everything('floor or a shared word').relevant} relevant memories, ${difference.relevant >= 0 ? `${difference.relevant} more` : `${-difference.relevant} fewer`}, and ${everything('floor or a shared word').irrelevant} irrelevant ones, ${difference.irrelevant >= 0 ? `${difference.irrelevant} more` : `${-difference.irrelevant} fewer`}. By kind of message, the table shows where.`,
-    `- These are counts on ${relevantOf(withRelevant)} hand-written pairs. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.`,
+    `- **Memories nobody could label** are left out of the counts above. Kept in, the app's rule hands over ${ambiguousHandedOver('floor')} of them and the other rule ${ambiguousHandedOver('floor or a shared word')}.`,
+    `- These are counts on ${asked.length} hand-written messages with ${relevantOf(withRelevant)} relevant memories between them. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.`,
   ].join('\n'),
 );
 
