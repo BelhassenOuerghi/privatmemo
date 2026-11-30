@@ -93,10 +93,11 @@ The benchmark's scores were used to learn the weights that the app sets by hand.
 
 Before a message goes to the model that extracts memories, a hand-written score decides whether it is worth sending. A classifier on the sentence vector was trained to do that instead. What counts as worth keeping here is what the dataset's own notes cite: short statements a language model wrote about each speaker, each naming the turn it came from. The [results](research/salience/RESULTS.md) are from conversations the classifier did not see.
 
-- **It ranks turns better than the hand-written score**, by a margin that is established at the regularisation it was fitted with, and not with much stronger regularisation.
-- **It does not rank better than how long a turn is.** A classifier that is given only the number of words does as well. The vector does carry something the length does not, and a classifier on both ranks best.
-- **At the share of turns the app's gate lets through, none of the classifiers is shown to let more of the turns worth keeping through.** So the hand-written score stays in the app.
-- **Set to let through fewer turns, a learned score does better than the hand-written one can**, the classifier on the vector and the length by more than the noise at every share tried. The hand-written score has eight values and cannot be set anywhere between one turn in nine and six in ten.
+- **It ranks turns better than the hand-written score**, by a margin that is established at the regularisation it was fitted with. With much stronger regularisation it is behind, and with much weaker the margin is borderline.
+- **It is not shown to rank better than how long a turn is, or worse.** A classifier that is given only the number of words gets about the same. The vector does carry something the length does not, and a classifier on both ranks best.
+- **At the share of turns the app's gate lets through, none of the classifiers is shown to let more of the turns worth keeping through.**
+- **Nor when fewer turns are let through**, which was looked at after the first results. There the hand-written score needs an order among the turns it scores the same. With the longer turn first, which needs no fitting, no classifier is shown to beat it, and the classifier on the vector alone does worse.
+- **So the hand-written score stays in the app.**
 - The labels are another extractor's choices on another kind of text. Measuring the gate against the app's own extractor needs a model provider ([#32](../../issues/32)).
 
 ### What is hand-set, and will be measured

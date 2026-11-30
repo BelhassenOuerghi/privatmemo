@@ -182,7 +182,9 @@ describe('Landing', () => {
     );
     const hood = card(HOOD, 'Source code');
     // A model that was trained and did not earn its place is said to be that.
-    expect(hood).toContain('at the same cost it was not shown to be a better gate, so that score stays');
+    expect(hood).toContain(
+      'at about the same cost it was not shown to be a better gate, so that score stays',
+    );
     // And what "worth remembering" stood for in that measurement.
     expect(hood).toContain('taught on the turns a language model had made notes from');
     expect(hood).toContain('Neither is in the app.');

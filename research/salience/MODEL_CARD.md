@@ -22,10 +22,10 @@ That label is another extractor's choice, not the app's. The app's extractor nee
 
 Leave one conversation out: each conversation is scored by a classifier fitted on the other nine. Intervals take the ten conversations as the units. [`RESULTS.md`](RESULTS.md) has the figures. In short:
 
-- It ranks turns better than the app's hand-written score, by a margin that is established at the regularisation it was fitted with. With much stronger regularisation it is behind; the report has the table.
-- It does not rank better than the length of a turn alone: a classifier that is given only the number of words does as well, because cited turns are longer. The vector does carry something the length does not, and a classifier on both ranks best.
+- It ranks turns better than the app's hand-written score, by a margin that is established at the regularisation it was fitted with. With much stronger regularisation it is behind, and with much weaker the margin is borderline; the report has the table.
+- It is not shown to rank better than the length of a turn alone, or worse: a classifier that is given only the number of words gets about the same, because cited turns are longer. The vector does carry something the length does not, and a classifier on both ranks best.
 - As a gate, at the share of turns the app's gate lets through, it is not shown to let more of the cited turns through, or fewer. Neither is any of the other classifiers that were tried.
-- Set to let through fewer turns, it lets more of the cited ones through than the hand-written score can: established at three turns in ten, borderline at two, four and five in ten. The classifier on the vector and the length is ahead at all four. The hand-written score has eight values and cannot be set anywhere between one turn in nine and six in ten.
+- Set to let through fewer turns, which was looked at after the first results, it does no better. The hand-written score has eight values and needs an order among the turns it scores the same. Given a random one, it falls behind the classifiers. Given the longer turn first, which needs no fitting, no classifier is shown to beat it, and this one does worse at three of the four shares tried.
 
 ## Limits
 

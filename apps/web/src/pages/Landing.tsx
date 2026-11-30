@@ -289,8 +289,8 @@ export function Landing({ onStart }: { onStart: () => void }) {
                 learning the weights added to that only beyond the four turns the app takes. A{' '}
                 <a href={SALIENCE_RESULTS_URL}>classifier</a> for what is worth remembering, taught on the
                 turns a language model had made notes from: it ranked turns better than the hand-written score
-                it was meant to replace, but at the same cost it was not shown to be a better gate, so that
-                score stays. Neither is in the app.
+                it was meant to replace, but at about the same cost it was not shown to be a better gate, so
+                that score stays. Neither is in the app.
               </p>
             </div>
           </div>

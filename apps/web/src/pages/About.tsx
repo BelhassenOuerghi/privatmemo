@@ -133,9 +133,8 @@ export function About() {
           A classifier was trained to tell which turns of those conversations are worth remembering, taking as
           such the turns a language model had made a note from. It ranked them better than this app's
           hand-written score. As a gate, letting through the same share of turns, it was not shown to let
-          through more of the ones worth keeping, so the hand-written score stays. Only where fewer turns are
-          let through did a learned score do better. The figures and their limits are in the{' '}
-          <a href={BENCHMARK_RESULTS_URL}>benchmark results</a>, the{' '}
+          through more of the ones worth keeping, so the hand-written score stays. The figures and their
+          limits are in the <a href={BENCHMARK_RESULTS_URL}>benchmark results</a>, the{' '}
           <a href={RANKER_RESULTS_URL}>results of the learned ranker</a> and the{' '}
           <a href={SALIENCE_RESULTS_URL}>results of the classifier</a>. No figure is repeated in this app, and
           nothing has been measured yet on the memories it extracts.
