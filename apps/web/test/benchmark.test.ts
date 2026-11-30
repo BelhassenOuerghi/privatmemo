@@ -16,6 +16,7 @@ import {
   reciprocalRank,
   seeded,
   tQuantile,
+  wordsAt,
 } from '../benchmark/metrics';
 import {
   bm25,
@@ -101,15 +102,27 @@ describe('reading the dataset', () => {
         { question: 'Has evidence that cannot be read', answer: 'x', evidence: ['D1:1', 'D'], category: 4 },
       ],
       // Statements about each speaker, by session, each with the turn or turns it was taken from.
+      // The second session is filed first here, as the sessions themselves are above.
       observation: {
-        session_1_observation: { Ada: [['Ada moved to Porto.', 'D1:1']], Ben: [] },
         session_2_observation: {
           Ben: [
             ['Ben adopted a grey cat.', ['D2:1']],
             ['Ben has a sofa.', 'D2:1'],
             ['Cites a turn that is not there.', 'D7:7'],
+            // Not a statement with its turns: a bare string, and an entry whose first part is no text.
+            'a stray line',
+            [42, 'D2:1'],
           ],
+          Ada: 'not a list',
         },
+        session_1_observation: {
+          Ada: [
+            ['Ada moved to Porto.', 'D1:1'],
+            ['Ada and Ben talked about Porto.', ['D1:1', 'D1:2']],
+          ],
+          Ben: [],
+        },
+        not_a_session: { Ada: [['Ignored.', 'D1:1']] },
       },
     },
   ];
@@ -135,6 +148,7 @@ describe('reading the dataset', () => {
         text: 'Where did Ada move?',
         category: 4,
         evidence: ['D1:1'],
+        answer: 'Porto',
       },
       {
         id: 'made-up#2',
@@ -142,15 +156,28 @@ describe('reading the dataset', () => {
         text: 'What did Ben adopt?',
         category: 1,
         evidence: ['D2:1'],
+        answer: 'a cat',
       },
     ]);
+    // An answer that is a number is kept as text, and a question without one has an empty answer.
+    const numbered = parseLocomo([
+      {
+        sample_id: 'n',
+        conversation: { session_1: [{ speaker: 'Ada', dia_id: 'D1:1', text: 'It was 2019.' }] },
+        qa: [
+          { question: 'Which year?', answer: 2019, evidence: ['D1:1'], category: 2 },
+          { question: 'And then?', evidence: ['D1:1'], category: 2 },
+        ],
+      },
+    ]);
+    expect(numbered.conversations[0]?.questions.map((question) => question.answer)).toEqual(['2019', '']);
     expect(excluded).toEqual({ noEvidence: 1, unknownEvidence: 1, malformedEvidence: 1 });
   });
 
   it('notes which turns the observations of the dataset cite, in the order of the conversation', () => {
     const { conversations } = parseLocomo(raw);
     // The question in D1:2 is cited by nothing; the turn that is not there is ignored.
-    expect(conversations[0]?.observed).toEqual(['D1:1', 'D2:1']);
+    expect(conversations[0]?.observed).toEqual(['D1:1', 'D1:2', 'D2:1']);
     expect(parseLocomo([{ sample_id: 'bare', conversation: {} }]).conversations[0]?.observed).toEqual([]);
     expect(
       parseLocomo([
@@ -171,9 +198,19 @@ describe('reading the dataset', () => {
         time: Date.UTC(2024, 2, 1, 9),
         turns: ['D1:1'],
       },
+      // One statement can stand for several turns.
       {
-        id: 'S2:2',
+        id: 'S1:2',
         index: 1,
+        session: 1,
+        speaker: 'Ada',
+        text: 'Ada and Ben talked about Porto.',
+        time: Date.UTC(2024, 2, 1, 9),
+        turns: ['D1:1', 'D1:2'],
+      },
+      {
+        id: 'S2:3',
+        index: 2,
         session: 2,
         speaker: 'Ben',
         text: 'Ben adopted a grey cat.',
@@ -181,8 +218,8 @@ describe('reading the dataset', () => {
         turns: ['D2:1'],
       },
       {
-        id: 'S2:3',
-        index: 2,
+        id: 'S2:4',
+        index: 3,
         session: 2,
         speaker: 'Ben',
         text: 'Ben has a sofa.',
@@ -191,8 +228,8 @@ describe('reading the dataset', () => {
       },
       // A statement that cites a turn the conversation does not have is kept, and stands for nothing.
       {
-        id: 'S2:4',
-        index: 3,
+        id: 'S2:5',
+        index: 4,
         session: 2,
         speaker: 'Ben',
         text: 'Cites a turn that is not there.',
@@ -226,7 +263,14 @@ const conversation: Conversation = {
     time: Date.UTC(2024, 0, 1 + index * 40),
   })),
 };
-const ask = (text: string): Question => ({ id: 'q', conversation: 'c', text, category: 4, evidence: [] });
+const ask = (text: string): Question => ({
+  id: 'q',
+  conversation: 'c',
+  text,
+  category: 4,
+  evidence: [],
+  answer: '',
+});
 
 describe('retrieval methods', () => {
   it('BM25 scores a turn by the rare words it shares with the question', () => {
@@ -336,7 +380,14 @@ describe('retrieval methods', () => {
       embed: async (texts: readonly string[]) => texts.map((text) => position[text] ?? [0, 0]),
     };
     const find = await scoresAdded('test', '', along).prepare(made);
-    const ranking = await find({ id: 'q', conversation: 'm', text: 'alpha?', category: 4, evidence: [] });
+    const ranking = await find({
+      id: 'q',
+      conversation: 'm',
+      text: 'alpha?',
+      category: 4,
+      evidence: [],
+      answer: '',
+    });
 
     // By hand: the word "alpha" is in turns 0 and 2; the embedder prefers turn 3, then 2, 1, 0.
     const words = standardised(
@@ -401,6 +452,33 @@ describe('metrics', () => {
     expect(fewestToCover(covers, ['a', 'z'])).toBe(Number.POSITIVE_INFINITY);
     expect(fewestToCover(covers, [])).toBe(Number.POSITIVE_INFINITY);
     expect(fewestToCover(new Map(), ['a'])).toBe(Number.POSITIVE_INFINITY);
+    // A turn named twice in the evidence is one turn.
+    expect(fewestToCover(covers, ['a', 'a'])).toBe(1);
+    // More turns of evidence than a machine word has bits.
+    const many = Array.from({ length: 40 }, (_, index) => `t${index}`);
+    const halves = new Map([
+      ['first', many.slice(0, 20)],
+      ['second', many.slice(20)],
+      ['one', ['t3']],
+    ]);
+    expect(fewestToCover(halves, many)).toBe(2);
+  });
+
+  it('asks, without a list of answering turns, whether the words of the answer are in the top texts', () => {
+    const wordsOf = new Map([
+      ['a', new Set(['moved', 'porto', 'spring'])],
+      ['b', new Set(['grey', 'cat'])],
+      ['c', new Set(['cat', 'miso'])],
+    ]);
+    const ranking = ['a', 'b', 'c'];
+    expect(wordsAt(ranking, wordsOf, ['porto'], 1)).toBe(true);
+    // The words may be spread over several of the top texts, but all of them have to be there.
+    expect(wordsAt(ranking, wordsOf, ['grey', 'miso'], 2)).toBe(false);
+    expect(wordsAt(ranking, wordsOf, ['grey', 'miso'], 3)).toBe(true);
+    expect(wordsAt(ranking, wordsOf, ['lisbon'], 3)).toBe(false);
+    // Nothing to look for is not a success, and a unit without a text holds no word.
+    expect(wordsAt(ranking, wordsOf, [], 3)).toBe(false);
+    expect(wordsAt(['unknown'], wordsOf, ['porto'], 1)).toBe(false);
   });
 
   it('gives the reciprocal rank of the first turn that holds the answer', () => {

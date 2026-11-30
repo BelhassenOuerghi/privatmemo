@@ -33,6 +33,23 @@ export function outcomeAtCovering(
 }
 
 /**
+ * A third way of asking, which needs no list of answering turns: is every word of the answer
+ * somewhere in the texts of the top k units? `wordsOf` gives the words of each unit's text.
+ * It is crude both ways. A paraphrase of the answer does not count, and a longer text holds
+ * more words. With no words to look for, the answer is no.
+ */
+export function wordsAt(
+  ranking: readonly string[],
+  wordsOf: ReadonlyMap<string, ReadonlySet<string>>,
+  words: readonly string[],
+  k: number,
+): boolean {
+  if (words.length === 0) return false;
+  const top = ranking.slice(0, k).map((id) => wordsOf.get(id));
+  return words.every((word) => top.some((text) => text?.has(word)));
+}
+
+/**
  * The fewest units that between them stand for every turn of the evidence, or Infinity when some
  * turn of the evidence is stood for by none. No ranking can answer the question with fewer.
  */
@@ -40,20 +57,20 @@ export function fewestToCover(
   covers: ReadonlyMap<string, readonly string[]>,
   evidence: readonly string[],
 ): number {
-  if (evidence.length === 0) return Number.POSITIVE_INFINITY;
-  const wanted = new Set(evidence);
+  const wanted = [...new Set(evidence)];
+  if (wanted.length === 0) return Number.POSITIVE_INFINITY;
   // What each unit contributes, as a set of positions in the evidence; units that add the same are one.
-  const contributions = new Set<number>();
+  const contributions = new Set<bigint>();
   for (const turns of covers.values()) {
-    let bits = 0;
-    for (const [position, id] of evidence.entries()) if (turns.includes(id)) bits |= 1 << position;
-    if (bits !== 0) contributions.add(bits);
+    let bits = 0n;
+    for (const [position, id] of wanted.entries()) if (turns.includes(id)) bits |= 1n << BigInt(position);
+    if (bits !== 0n) contributions.add(bits);
   }
-  const everything = (1 << wanted.size) - 1;
+  const everything = (1n << BigInt(wanted.length)) - 1n;
   // Breadth first over what can be covered with one unit, with two, and so on.
-  let reached = new Set<number>([0]);
-  for (let count = 1; count <= evidence.length; count += 1) {
-    const next = new Set<number>();
+  let reached = new Set<bigint>([0n]);
+  for (let count = 1; count <= wanted.length; count += 1) {
+    const next = new Set<bigint>();
     for (const covered of reached) for (const bits of contributions) next.add(covered | bits);
     if (next.has(everything)) return count;
     reached = next;

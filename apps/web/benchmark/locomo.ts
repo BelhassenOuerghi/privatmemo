@@ -33,6 +33,8 @@ export interface Question {
   category: Category;
   /** Ids of the turns that hold the answer. */
   evidence: string[];
+  /** The answer the dataset gives, as text. Empty when it gives none. */
+  answer: string;
 }
 
 export interface Conversation {
@@ -222,7 +224,7 @@ export function parseLocomo(raw: unknown): Loaded {
     const known = new Set(turns.map((turn) => turn.id));
     const questions: Question[] = [];
     (sample.qa ?? []).forEach((item, index) => {
-      const qa = item as { question?: unknown; evidence?: unknown; category?: unknown };
+      const qa = item as { question?: unknown; evidence?: unknown; category?: unknown; answer?: unknown };
       const { ids: evidence, malformed } = readEvidence(qa.evidence);
       const category = Number(qa.category);
       if (typeof qa.question !== 'string' || !(category in CATEGORIES)) return;
@@ -244,6 +246,7 @@ export function parseLocomo(raw: unknown): Loaded {
         text: qa.question,
         category: category as Category,
         evidence,
+        answer: typeof qa.answer === 'string' || typeof qa.answer === 'number' ? String(qa.answer) : '',
       });
     });
     const statements = readStatements(sample.observation, turns, (session) =>
