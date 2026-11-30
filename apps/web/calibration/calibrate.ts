@@ -25,7 +25,7 @@ import {
 } from './analysis';
 import { loadDataset, loadLocalEncoder } from './loadModel';
 import { duplicatePairs, labelled, type Measured, type MessagePair, measure } from './measure';
-import { foundAt, METHODS, type Method, place } from './ranking';
+import { ask, handedOver, ORDERS, type Order, RULES, type Rule, relevantInTop } from './ranking';
 
 const f2 = (value: number) => value.toFixed(2);
 const f3 = (value: number) => value.toFixed(3);
@@ -450,44 +450,106 @@ say(
 
 // ---------------------------------------------------------------------- the order of memories
 
-const placed = place(sentence.measured.recall);
 const TOP = 4;
-const methodNames: Record<Method, string> = {
+const floor = SENTENCE_CALIBRATION.minRelevance;
+const asked = ask(sentence.measured.recall);
+const orderNames: Record<Order, string> = {
   model: 'Sentence model',
   words: 'Matching words (BM25)',
   added: 'The two scores added',
 };
+const ruleNames: Record<Rule, string> = {
+  floor: `As the app does: similarity of at least ${f2(floor)}, ordered by similarity`,
+  'floor or a shared word': `Also when it shares a word with the message, ordered by the two scores added`,
+};
+const withRelevant = asked.filter((message) => message.candidates.some((candidate) => candidate.relevant));
+const withoutRelevant = asked.filter(
+  (message) => !message.candidates.some((candidate) => candidate.relevant),
+);
 const kindsOfMessage = [
-  { label: 'About something a memory bears on', rows: placed.filter((item) => !item.direct) },
-  { label: 'Asking for the memory itself', rows: placed.filter((item) => item.direct) },
+  { label: 'About something a memory bears on', rows: withRelevant.filter((message) => !message.direct) },
+  { label: 'Asking for the memory itself', rows: withRelevant.filter((message) => message.direct) },
 ];
-/** A count that ties can make fractional, to one decimal and without a pointless ".0". */
-const some = (value: number) => {
-  const rounded = Math.round(value * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+const relevantOf = (rows: typeof asked) =>
+  rows.reduce((sum, message) => sum + message.candidates.filter((candidate) => candidate.relevant).length, 0);
+/** A count that ties can make fractional: to two decimals, and whole when it is whole. */
+const some = (value: number) => String(Math.round(value * 100) / 100);
+const inTop = (rows: typeof asked, order: Order, k: number) =>
+  rows.reduce((sum, message) => sum + relevantInTop(message, order, k), 0);
+/** What a rule hands over for a set of messages: relevant memories, irrelevant ones, and messages left with nothing relevant. */
+const given = (rows: typeof asked, rule: Rule) => {
+  const handed = rows.map((message) => handedOver(message, rule, floor, TOP));
+  return {
+    relevant: handed.reduce((sum, list) => sum + list.filter((candidate) => candidate.relevant).length, 0),
+    irrelevant: handed.reduce((sum, list) => sum + list.filter((candidate) => !candidate.relevant).length, 0),
+    nothing: handed.filter((list) => !list.some((candidate) => candidate.relevant)).length,
+  };
+};
+/** Over all messages. The messages left with nothing relevant are counted among those that have a relevant memory. */
+const everything = (rule: Rule) => ({ ...given(asked, rule), nothing: given(withRelevant, rule).nothing });
+const difference = {
+  relevant: everything('floor or a shared word').relevant - everything('floor').relevant,
+  irrelevant: everything('floor or a shared word').irrelevant - everything('floor').irrelevant,
 };
 say(
-  '## 5. The order of memories: would matching words help?',
-  `Sections 1 to 4 are about cut-offs. This one is about the order, since the app takes the ${TOP} memories it ranks highest. The retrieval benchmark found that adding a word-matching score to the sentence model's helps when a question reuses the words of what answers it. These messages were written the other way: most share no word with the memory they bear on.`,
-  `For each message, the ${Object.keys(data.memories).length} memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised and added with equal weights, as in the benchmark. A relevant memory counts as found at k when it is among the first k. Memories with the same score share the places they tie for, which is why a count can have a fraction.`,
+  '## 5. Would matching words help recall?',
+  `Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Most of them were written to share no word with the memory they bear on; the direct questions mostly do share one. The retrieval benchmark asks the same on a public dataset, in its section on extracted statements.`,
+  `Pairs that nobody could label with confidence are left out, as in the sections above: ${count(ambiguousRecall.length, 'pair', 'pairs')}. That leaves ${count(withRelevant.length, 'message', 'messages')} with a relevant memory, ${relevantOf(withRelevant)} relevant memories in all, and ${count(withoutRelevant.length, 'message', 'messages')} with none.`,
+  '### The order alone',
+  `For each message the memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised over the memories and added with equal weights, as in the benchmark. Memories with the same score share the places they tie for, so a count can have a fraction.`,
   table(
-    ['Messages', 'Relevant memories', 'Order', 'Found at the top 1', `Found at the top ${TOP}`],
+    [
+      'Messages',
+      'Order',
+      'Messages whose first memory is relevant',
+      `Relevant memories among the first ${TOP}`,
+    ],
     kindsOfMessage.flatMap((kind) =>
-      METHODS.map((method) => [
-        kind.label,
-        String(kind.rows.length),
-        methodNames[method],
-        some(foundAt(kind.rows, method, 1)),
-        some(foundAt(kind.rows, method, TOP)),
+      ORDERS.map((order) => [
+        `${kind.label} (${kind.rows.length})`,
+        orderNames[order],
+        `${some(inTop(kind.rows, order, 1))} of ${kind.rows.length}`,
+        `${some(inTop(kind.rows, order, TOP))} of ${relevantOf(kind.rows)}`,
       ]),
     ),
   ),
+  '### What is handed over',
+  `The app does not hand over the first ${TOP} as they come. It first drops every memory whose similarity is under ${f2(floor)}, the cut-off of section 1, and that is where relevant memories are lost. Two scores added have no such floor. One way to give word matching a say is to let a memory through when it passes the floor or shares a word with the message, and to order what is left by the two scores added. **That rule is not in the app.** It is tried here to see what it would hand over.`,
+  table(
+    [
+      'Messages',
+      'A memory is let through',
+      'Relevant memories handed over',
+      'Messages left with nothing relevant',
+      'Irrelevant memories handed over',
+    ],
+    [
+      ...kindsOfMessage.flatMap((kind) =>
+        RULES.map((rule) => {
+          const result = given(kind.rows, rule);
+          return [
+            `${kind.label} (${kind.rows.length})`,
+            ruleNames[rule],
+            `${result.relevant} of ${relevantOf(kind.rows)}`,
+            `${result.nothing} of ${kind.rows.length}`,
+            String(result.irrelevant),
+          ];
+        }),
+      ),
+      ...RULES.map((rule) => [
+        `With no relevant memory (${withoutRelevant.length})`,
+        ruleNames[rule],
+        '',
+        '',
+        String(given(withoutRelevant, rule).irrelevant),
+      ]),
+    ],
+  ),
   [
-    ...kindsOfMessage.map(
-      (kind) =>
-        `- **${kind.label}** (${kind.rows.length} relevant memories): at the top ${TOP}, ${some(foundAt(kind.rows, 'added', TOP))} are found with the two scores added and ${some(foundAt(kind.rows, 'model', TOP))} with the sentence model alone. At the top 1, ${some(foundAt(kind.rows, 'added', 1))} and ${some(foundAt(kind.rows, 'model', 1))}.`,
-    ),
-    `- These are counts on ${placed.length} hand-written pairs with ${Object.keys(data.memories).length} memories to choose from, where the top ${TOP} is a fifth of everything. They can show that an order fails; they cannot show that one is better by a little.`,
+    `- **The order alone, at the top ${TOP}:** the sentence model puts ${some(inTop(withRelevant, 'model', TOP))} of the ${relevantOf(withRelevant)} relevant memories among the first ${TOP}, and the two scores added ${some(inTop(withRelevant, 'added', TOP))}. There are only ${Object.keys(data.memories).length} memories to choose from, so the first ${TOP} are a large part of them and this says little.`,
+    `- **What the app hands over:** with its floor, ${everything('floor').relevant} of the ${relevantOf(withRelevant)} relevant memories, and ${everything('floor').nothing} of the ${withRelevant.length} messages get nothing relevant.${inTop(withRelevant, 'model', TOP) > everything('floor').relevant ? ' The floor is where relevant memories are lost here, not the order.' : ''}`,
+    `- **Letting a shared word through as well** hands over ${everything('floor or a shared word').relevant} relevant memories, ${difference.relevant >= 0 ? `${difference.relevant} more` : `${-difference.relevant} fewer`}, and ${everything('floor or a shared word').irrelevant} irrelevant ones, ${difference.irrelevant >= 0 ? `${difference.irrelevant} more` : `${-difference.irrelevant} fewer`}. By kind of message, the table shows where.`,
+    `- These are counts on ${relevantOf(withRelevant)} hand-written pairs. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.`,
   ].join('\n'),
 );
 

@@ -10,7 +10,7 @@ import {
   summarize,
 } from '../calibration/analysis';
 import { duplicatePairs, labelled, type MessagePair } from '../calibration/measure';
-import { chanceInTop, foundAt, place } from '../calibration/ranking';
+import { type Asked, ask, chanceInTop, handedOver, relevantInTop } from '../calibration/ranking';
 
 const pair = (score: number, positive: boolean): Scored => ({ score, positive });
 
@@ -153,20 +153,23 @@ describe('the rules that choose the cut-offs', () => {
   });
 });
 
-describe('the order of memories for a message', () => {
+describe('what matching words would change in recall', () => {
   const candidate = (
     message: string,
     memory: string,
     score: number,
     positive: boolean,
-    direct = false,
-  ): MessagePair => ({ message, memory, score, positive, direct, ambiguous: false });
+    extra: Partial<MessagePair> = {},
+  ): MessagePair => ({ message, memory, score, positive, direct: false, ambiguous: false, ...extra });
 
   it('shares the places among memories with the same score', () => {
     // Nothing higher and nothing tied: first. Two higher: third, so not in the top 2.
     expect(chanceInTop(0, 0, 1)).toBe(1);
     expect(chanceInTop(2, 0, 2)).toBe(0);
     expect(chanceInTop(2, 0, 3)).toBe(1);
+    // More score higher than there are places: no chance, and not a negative one.
+    expect(chanceInTop(5, 0, 2)).toBe(0);
+    expect(chanceInTop(5, 3, 2)).toBe(0);
     // Tied with three others for the first four places: one chance in four of being first, sure of the top 4.
     expect(chanceInTop(0, 3, 1)).toBe(0.25);
     expect(chanceInTop(0, 3, 4)).toBe(1);
@@ -174,68 +177,113 @@ describe('the order of memories for a message', () => {
     expect(chanceInTop(1, 1, 2)).toBe(0.5);
   });
 
-  it('orders by the embedder, by the words, and by both added, and says where the relevant memory lands', () => {
+  it('scores each memory by the embedder, by the words, and by both standardised and added', () => {
     // The embedder prefers the wrong memory by a little; the words of the message are in the right one only.
-    const pairs = [
+    const [asked] = ask([
       candidate('where is my cat', 'Has a dog called Rex', 0.5, false),
       candidate('where is my cat', 'The cat is called Miso', 0.45, true),
       candidate('where is my cat', 'Lives in Lisbon', 0.1, false),
       candidate('where is my cat', 'Works as a nurse', 0.05, false),
-    ];
-    const [placed] = place(pairs);
-    expect(placed).toMatchObject({
-      message: 'where is my cat',
-      memory: 'The cat is called Miso',
-      direct: false,
-    });
-    expect(placed?.found.model(1)).toBe(0);
-    expect(placed?.found.model(2)).toBe(1);
-    expect(placed?.found.words(1)).toBe(1);
+    ]);
+    expect(asked?.candidates.map((item) => item.relevant)).toEqual([false, true, false, false]);
+    expect(asked?.candidates.map((item) => item.scores.model)).toEqual([0.5, 0.45, 0.1, 0.05]);
+    expect(asked?.candidates.map((item) => item.scores.words > 0)).toEqual([false, true, false, false]);
+    expect(relevantInTop(asked as Asked, 'model', 1)).toBe(0);
+    expect(relevantInTop(asked as Asked, 'model', 2)).toBe(1);
+    expect(relevantInTop(asked as Asked, 'words', 1)).toBe(1);
     // Added, the clear lead by words outweighs the small lead of the other by the embedder.
-    expect(placed?.found.added(1)).toBe(1);
-    expect(foundAt(place(pairs), 'model', 1)).toBe(0);
-    expect(foundAt(place(pairs), 'added', 1)).toBe(1);
+    expect(relevantInTop(asked as Asked, 'added', 1)).toBe(1);
+  });
+
+  it('adds the scores on a common footing, not as they come', () => {
+    // BM25 scores are several times larger than similarities. Added raw, the words would always
+    // decide; standardised, a clear lead by the embedder can outweigh a narrow one by the words.
+    const [asked] = ask([
+      candidate('cat and dog', 'A cat, yes a cat', 0.1, false),
+      candidate('cat and dog', 'One dog and one cat', 0.1, false),
+      candidate('cat and dog', 'Unrelated in words', 0.95, true),
+      candidate('cat and dog', 'Also unrelated', 0.1, false),
+      candidate('cat and dog', 'Still unrelated', 0.1, false),
+    ]);
+    const raw = (asked as Asked).candidates.map((item) => item.scores.model + item.scores.words);
+    const added = (asked as Asked).candidates.map((item) => item.scores.added);
+    // Raw, a memory with the words leads; standardised, the one the embedder is sure of does.
+    expect(raw.indexOf(Math.max(...raw))).not.toBe(2);
+    expect(added.indexOf(Math.max(...added))).toBe(2);
+    expect(relevantInTop(asked as Asked, 'added', 1)).toBe(1);
+  });
+
+  it('matches words as the app does, so that "live" finds "Lives"', () => {
+    const [asked] = ask([
+      candidate('Where do I live?', 'Lives in Lisbon', 0.2, true),
+      candidate('Where do I live?', 'Is vegetarian', 0.2, false),
+    ]);
+    expect(asked?.candidates.map((item) => item.scores.words > 0)).toEqual([true, false]);
   });
 
   it('gives word matching a share of the places when no memory has a word of the message', () => {
-    const pairs = [
+    const [asked] = ask([
       candidate('what should a doctor like me read', 'Works as a physician', 0.6, true),
       candidate('what should a doctor like me read', 'Lives in Lisbon', 0.2, false),
       candidate('what should a doctor like me read', 'Is vegetarian', 0.1, false),
       candidate('what should a doctor like me read', 'Plays the cello', 0.0, false),
-    ];
-    const [placed] = place(pairs);
+    ]);
     // All four tie at zero by words: one chance in four of the first place, one in two of the top 2.
-    expect(placed?.found.words(1)).toBe(0.25);
-    expect(placed?.found.words(2)).toBe(0.5);
+    expect(relevantInTop(asked as Asked, 'words', 1)).toBe(0.25);
+    expect(relevantInTop(asked as Asked, 'words', 2)).toBe(0.5);
     // Words that say nothing leave the embedder's order as it is.
-    expect(placed?.found.model(1)).toBe(1);
-    expect(placed?.found.added(1)).toBe(1);
+    expect(relevantInTop(asked as Asked, 'model', 1)).toBe(1);
+    expect(relevantInTop(asked as Asked, 'added', 1)).toBe(1);
   });
 
-  it('counts every relevant memory of a message, and keeps messages apart', () => {
-    const pairs = [
+  it('counts every relevant memory of a message, keeps messages apart, and leaves ambiguous pairs out', () => {
+    const asked = ask([
       candidate('first', 'a', 0.9, true),
       candidate('first', 'b', 0.8, true),
       candidate('first', 'c', 0.1, false),
-      candidate('second', 'a', 0.1, false, true),
-      candidate('second', 'b', 0.2, false, true),
-      candidate('second', 'c', 0.7, true, true),
-    ];
-    const placed = place(pairs);
-    expect(placed.map((item) => [item.message, item.memory, item.direct])).toEqual([
-      ['first', 'a', false],
-      ['first', 'b', false],
-      ['second', 'c', true],
+      candidate('second', 'a', 0.1, false, { direct: true }),
+      candidate('second', 'b', 0.95, false, { direct: true, ambiguous: true }),
+      candidate('second', 'c', 0.7, true, { direct: true }),
     ]);
-    expect(foundAt(placed, 'model', 1)).toBe(2);
-    expect(foundAt(placed, 'model', 2)).toBe(3);
-    expect(
-      foundAt(
-        placed.filter((item) => item.direct),
-        'model',
-        1,
-      ),
-    ).toBe(1);
+    expect(asked.map((message) => [message.message, message.direct, message.candidates.length])).toEqual([
+      ['first', false, 3],
+      ['second', true, 2],
+    ]);
+    // Two relevant memories: the first place can go to one of them only.
+    expect(relevantInTop(asked[0] as Asked, 'model', 1)).toBe(1);
+    expect(relevantInTop(asked[0] as Asked, 'model', 2)).toBe(2);
+    // The ambiguous memory scores highest and is not there to take the first place.
+    expect(relevantInTop(asked[1] as Asked, 'model', 1)).toBe(1);
+  });
+
+  it('hands over what passes the floor, best first, and at most k', () => {
+    const [asked] = ask([
+      candidate('where do i live', 'Lives in Lisbon', 0.25, true),
+      candidate('where do i live', 'Is vegetarian', 0.4, false),
+      candidate('where do i live', 'Plays the cello', 0.35, false),
+      candidate('where do i live', 'Works as a nurse', 0.1, false),
+    ]);
+    const memories = (rule: Parameters<typeof handedOver>[1], k: number) =>
+      handedOver(asked as Asked, rule, 0.3, k).map((item) => item.memory);
+    // As the app does: the relevant memory is under the floor and is lost, whatever its words.
+    expect(memories('floor', 4)).toEqual(['Is vegetarian', 'Plays the cello']);
+    expect(memories('floor', 1)).toEqual(['Is vegetarian']);
+    // With a shared word let through as well, it comes in, and first: it is the only one with the word.
+    expect(memories('floor or a shared word', 4)).toEqual([
+      'Lives in Lisbon',
+      'Is vegetarian',
+      'Plays the cello',
+    ]);
+    // Nothing passes: nothing is handed over.
+    expect(handedOver(asked as Asked, 'floor', 0.9, 4)).toEqual([]);
+  });
+
+  it('has no two messages with the same text in the labelled set, since that is how they are told apart', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const data = JSON.parse(
+      await readFile(new URL('../calibration/pairs.json', import.meta.url), 'utf8'),
+    ) as { messages: { text: string }[] };
+    const texts = data.messages.map((message) => message.text);
+    expect(new Set(texts).size).toBe(texts.length);
   });
 });

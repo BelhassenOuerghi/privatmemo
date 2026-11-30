@@ -219,24 +219,42 @@ The model was trained on English. Below are six memories and four messages that 
 - **Word hashing is not affected in the same way.** It compares the characters that are there, in any script, and lets through 4 of the same 144 pairs.
 - **What follows for the app.** The model may only be used for text it can read, stored statements should be in English, and for anything else matching words is the better tool.
 
-## 5. The order of memories: would matching words help?
+## 5. Would matching words help recall?
 
-Sections 1 to 4 are about cut-offs. This one is about the order, since the app takes the 4 memories it ranks highest. The retrieval benchmark found that adding a word-matching score to the sentence model's helps when a question reuses the words of what answers it. These messages were written the other way: most share no word with the memory they bear on.
+Sections 1 to 4 are about the sentence model alone. This one asks what a word-matching score next to it would change, on these messages. Most of them were written to share no word with the memory they bear on; the direct questions mostly do share one. The retrieval benchmark asks the same on a public dataset, in its section on extracted statements.
 
-For each message, the 20 memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised and added with equal weights, as in the benchmark. A relevant memory counts as found at k when it is among the first k. Memories with the same score share the places they tie for, which is why a count can have a fraction.
+Pairs that nobody could label with confidence are left out, as in the sections above: 16 pairs. That leaves 33 messages with a relevant memory, 36 relevant memories in all, and 4 messages with none.
 
-| Messages                          | Relevant memories | Order                 | Found at the top 1 | Found at the top 4 |
-| --------------------------------- | ----------------- | --------------------- | ------------------ | ------------------ |
-| About something a memory bears on | 24                | Sentence model        | 20                 | 24                 |
-| About something a memory bears on | 24                | Matching words (BM25) | 3                  | 6.4                |
-| About something a memory bears on | 24                | The two scores added  | 19                 | 24                 |
-| Asking for the memory itself      | 12                | Sentence model        | 10                 | 12                 |
-| Asking for the memory itself      | 12                | Matching words (BM25) | 9.1                | 9.6                |
-| Asking for the memory itself      | 12                | The two scores added  | 12                 | 12                 |
+### The order alone
 
-- **About something a memory bears on** (24 relevant memories): at the top 4, 24 are found with the two scores added and 24 with the sentence model alone. At the top 1, 19 and 20.
-- **Asking for the memory itself** (12 relevant memories): at the top 4, 12 are found with the two scores added and 12 with the sentence model alone. At the top 1, 12 and 10.
-- These are counts on 36 hand-written pairs with 20 memories to choose from, where the top 4 is a fifth of everything. They can show that an order fails; they cannot show that one is better by a little.
+For each message the memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised over the memories and added with equal weights, as in the benchmark. Memories with the same score share the places they tie for, so a count can have a fraction.
+
+| Messages                               | Order                 | Messages whose first memory is relevant | Relevant memories among the first 4 |
+| -------------------------------------- | --------------------- | --------------------------------------- | ----------------------------------- |
+| About something a memory bears on (21) | Sentence model        | 21 of 21                                | 24 of 24                            |
+| About something a memory bears on (21) | Matching words (BM25) | 3.07 of 21                              | 6.44 of 24                          |
+| About something a memory bears on (21) | The two scores added  | 20 of 21                                | 24 of 24                            |
+| Asking for the memory itself (12)      | Sentence model        | 11 of 12                                | 12 of 12                            |
+| Asking for the memory itself (12)      | Matching words (BM25) | 9.15 of 12                              | 9.6 of 12                           |
+| Asking for the memory itself (12)      | The two scores added  | 12 of 12                                | 12 of 12                            |
+
+### What is handed over
+
+The app does not hand over the first 4 as they come. It first drops every memory whose similarity is under 0.30, the cut-off of section 1, and that is where relevant memories are lost. Two scores added have no such floor. One way to give word matching a say is to let a memory through when it passes the floor or shares a word with the message, and to order what is left by the two scores added. **That rule is not in the app.** It is tried here to see what it would hand over.
+
+| Messages                               | A memory is let through                                                      | Relevant memories handed over | Messages left with nothing relevant | Irrelevant memories handed over |
+| -------------------------------------- | ---------------------------------------------------------------------------- | ----------------------------- | ----------------------------------- | ------------------------------- |
+| About something a memory bears on (21) | As the app does: similarity of at least 0.30, ordered by similarity          | 18 of 24                      | 6 of 21                             | 0                               |
+| About something a memory bears on (21) | Also when it shares a word with the message, ordered by the two scores added | 18 of 24                      | 6 of 21                             | 1                               |
+| Asking for the memory itself (12)      | As the app does: similarity of at least 0.30, ordered by similarity          | 10 of 12                      | 2 of 12                             | 1                               |
+| Asking for the memory itself (12)      | Also when it shares a word with the message, ordered by the two scores added | 12 of 12                      | 0 of 12                             | 3                               |
+| With no relevant memory (4)            | As the app does: similarity of at least 0.30, ordered by similarity          |                               |                                     | 0                               |
+| With no relevant memory (4)            | Also when it shares a word with the message, ordered by the two scores added |                               |                                     | 2                               |
+
+- **The order alone, at the top 4:** the sentence model puts 36 of the 36 relevant memories among the first 4, and the two scores added 36. There are only 20 memories to choose from, so the first 4 are a large part of them and this says little.
+- **What the app hands over:** with its floor, 28 of the 36 relevant memories, and 8 of the 33 messages get nothing relevant. The floor is where relevant memories are lost here, not the order.
+- **Letting a shared word through as well** hands over 30 relevant memories, 2 more, and 6 irrelevant ones, 5 more. By kind of message, the table shows where.
+- These are counts on 36 hand-written pairs. They show what a rule does to these messages. They do not show how often real messages are of one kind or the other, which is what decides whether the trade is worth it.
 
 ## Values in the code
 

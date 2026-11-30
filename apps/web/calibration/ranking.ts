@@ -3,20 +3,59 @@ import { bm25Scores, standardised } from '../benchmark/retrievers';
 import type { MessagePair } from './measure';
 
 /** The ways of ordering the memories for a message that are compared. */
-export const METHODS = ['model', 'words', 'added'] as const;
-export type Method = (typeof METHODS)[number];
+export const ORDERS = ['model', 'words', 'added'] as const;
+export type Order = (typeof ORDERS)[number];
 
-/** One relevant memory of one message, and how each method places it. */
-export interface Placed {
-  message: string;
+/** One memory as a candidate for one message, with each way of scoring it. */
+export interface Candidate {
   memory: string;
+  relevant: boolean;
+  scores: Record<Order, number>;
+}
+
+/** One message with the memories it could be given. */
+export interface Asked {
+  message: string;
   /** True when the message asks for the memory itself. */
   direct: boolean;
-  /**
-   * By method and cut: the chance that the memory is among the first k. It is 0 or 1 unless
-   * other memories have the same score, in which case they share the places they tie for.
-   */
-  found: Record<Method, (k: number) => number>;
+  candidates: Candidate[];
+}
+
+/**
+ * Every message with its candidate memories, each scored three ways: by the embedder's
+ * similarity (the score the pairs carry), by BM25 on the words, and by the two standardised
+ * over the candidates and added with equal weights, as in the benchmark.
+ *
+ * `pairs` holds every message against every memory. Pairs that nobody could label with
+ * confidence are left out, as they are in every other rule of the calibration: they would
+ * otherwise compete as irrelevant memories. Messages are told apart by their text.
+ */
+export function ask(pairs: readonly MessagePair[]): Asked[] {
+  const byMessage = new Map<string, MessagePair[]>();
+  for (const pair of pairs) {
+    if (!pair.ambiguous) byMessage.set(pair.message, [...(byMessage.get(pair.message) ?? []), pair]);
+  }
+  return [...byMessage].map(([message, kept]) => {
+    const model = kept.map((pair) => pair.score);
+    const words = bm25Scores(
+      kept.map((pair) => tokenize(pair.memory)),
+      tokenize(message),
+    );
+    const [modelZ, wordsZ] = [standardised(model), standardised(words)];
+    return {
+      message,
+      direct: kept.some((pair) => pair.direct),
+      candidates: kept.map((pair, index) => ({
+        memory: pair.memory,
+        relevant: pair.positive,
+        scores: {
+          model: model[index] ?? 0,
+          words: words[index] ?? 0,
+          added: (modelZ[index] ?? 0) + (wordsZ[index] ?? 0),
+        },
+      })),
+    };
+  });
 }
 
 /** The chance that an item is among the first k, given how many score higher and how many score the same. */
@@ -25,39 +64,41 @@ export function chanceInTop(higher: number, tied: number, k: number): number {
 }
 
 /**
- * Ranks the memories for every message three ways and says where each relevant memory lands:
- * by the embedder's similarity (the score the pairs carry), by BM25 on the words, and by the two
- * standardised and added, as in the benchmark. `pairs` holds every message against every memory.
+ * How many of a message's relevant memories an order puts among the first k. Memories with the
+ * same score share the places they tie for, so the count can have a fraction. At k = 1 it is
+ * the chance that the first memory is a relevant one.
  */
-export function place(pairs: readonly MessagePair[]): Placed[] {
-  const byMessage = new Map<string, MessagePair[]>();
-  for (const pair of pairs) byMessage.set(pair.message, [...(byMessage.get(pair.message) ?? []), pair]);
-
-  const placed: Placed[] = [];
-  for (const [message, candidates] of byMessage) {
-    const model = candidates.map((pair) => pair.score);
-    const words = bm25Scores(
-      candidates.map((pair) => tokenize(pair.memory)),
-      tokenize(message),
-    );
-    const added = standardised(model).map((value, index) => value + (standardised(words)[index] ?? 0));
-    const scores: Record<Method, number[]> = { model, words, added };
-    for (const [index, pair] of candidates.entries()) {
-      if (!pair.positive) continue;
-      const found = {} as Placed['found'];
-      for (const method of METHODS) {
-        const mine = scores[method][index] ?? 0;
-        const higher = scores[method].filter((score) => score > mine).length;
-        const tied = scores[method].filter((score) => score === mine).length - 1;
-        found[method] = (k) => chanceInTop(higher, tied, k);
-      }
-      placed.push({ message, memory: pair.memory, direct: pair.direct, found });
-    }
-  }
-  return placed;
+export function relevantInTop(asked: Asked, order: Order, k: number): number {
+  const scores = asked.candidates.map((candidate) => candidate.scores[order]);
+  return asked.candidates.reduce((sum, candidate, index) => {
+    if (!candidate.relevant) return sum;
+    const mine = scores[index] ?? 0;
+    const higher = scores.filter((score) => score > mine).length;
+    const tied = scores.filter((score) => score === mine).length - 1;
+    return sum + chanceInTop(higher, tied, k);
+  }, 0);
 }
 
-/** Of the relevant memories given, how many each method puts among the first k. Ties count in part. */
-export function foundAt(placed: readonly Placed[], method: Method, k: number): number {
-  return placed.reduce((sum, item) => sum + item.found[method](k), 0);
+/** The rules for what is handed over that are compared. */
+export const RULES = ['floor', 'floor or a shared word'] as const;
+export type Rule = (typeof RULES)[number];
+
+/**
+ * What a rule hands over for a message: the memories it lets through, best first, cut at k.
+ *
+ * `floor` is what the app does: a memory needs a similarity of at least `floor`, and the rest
+ * are ordered by similarity. `floor or a shared word` is not in the app. It also lets a memory
+ * through when it shares a word with the message, and orders by the two scores added.
+ */
+export function handedOver(asked: Asked, rule: Rule, floor: number, k: number): Candidate[] {
+  const order: Order = rule === 'floor' ? 'model' : 'added';
+  return asked.candidates
+    .map((candidate, index) => ({ candidate, index }))
+    .filter(
+      ({ candidate }) =>
+        candidate.scores.model >= floor || (rule === 'floor or a shared word' && candidate.scores.words > 0),
+    )
+    .sort((a, b) => b.candidate.scores[order] - a.candidate.scores[order] || a.index - b.index)
+    .slice(0, k)
+    .map(({ candidate }) => candidate);
 }
