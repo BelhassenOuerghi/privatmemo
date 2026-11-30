@@ -287,9 +287,10 @@ export function Landing({ onStart }: { onStart: () => void }) {
                 <a href={RANKER_RESULTS_URL}>ranker</a> for what to recall: with each turn's speaker named,
                 simply adding a word-matching score to the model's already found more than either, and
                 learning the weights added to that only beyond the four turns the app takes. A{' '}
-                <a href={SALIENCE_RESULTS_URL}>classifier</a> for what is worth remembering: it ranked turns
-                better than the hand-written score it was meant to replace, but as a gate it was no better, so
-                that score stays. Neither is in the app.
+                <a href={SALIENCE_RESULTS_URL}>classifier</a> for what is worth remembering, taught on the
+                turns a language model had made notes from: it ranked turns better than the hand-written score
+                it was meant to replace, but at the same cost it was not shown to be a better gate, so that
+                score stays. Neither is in the app.
               </p>
             </div>
           </div>

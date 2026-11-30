@@ -182,7 +182,9 @@ describe('Landing', () => {
     );
     const hood = card(HOOD, 'Source code');
     // A model that was trained and did not earn its place is said to be that.
-    expect(hood).toContain('as a gate it was no better, so that score stays');
+    expect(hood).toContain('at the same cost it was not shown to be a better gate, so that score stays');
+    // And what "worth remembering" stood for in that measurement.
+    expect(hood).toContain('taught on the turns a language model had made notes from');
     expect(hood).toContain('Neither is in the app.');
     // What went against the app is said, not only what went for it.
     expect(hood).toContain('matching words found more than the sentence model');
@@ -266,8 +268,9 @@ describe('App', () => {
     const roadmap = textBetween(render('/app/about'), 'Roadmap', 'Source code');
     expect(roadmap).toContain('Matching words found more than the sentence model this app uses');
     expect(roadmap).toContain('found far fewer than the sentence model alone');
+    expect(roadmap).toContain('taking as such the turns a language model had made a note from');
     expect(roadmap).toContain(
-      'it let through no more of the ones worth keeping, so the hand-written score stays',
+      'it was not shown to let through more of the ones worth keeping, so the hand-written score stays',
     );
     expect(roadmap).toContain('nothing has been measured yet on the memories it extracts');
     // Figures live in the reports. One copied here would go stale with the next run.
