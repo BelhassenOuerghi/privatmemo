@@ -17,12 +17,12 @@ It is free, open source and non-commercial, and it is designed to run entirely o
 
 This file only claims what is merged.
 
-| Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                               |
-| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                              |
-| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns: built, with [results](apps/web/benchmark/RESULTS.md). The app's extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider         |
-| 3. Trained models | A recall ranker and a "worth remembering" classifier, run in the browser                                               | The ranker is learned and evaluated on the benchmark, with [results](research/ranker/RESULTS.md). It is not in the app ([#28](../../issues/28)). The classifier is planned ([#10](../../issues/10)). |
-| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                                     |
+| Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                                                                                                                                                                                            |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                                                                                                                                                                                           |
+| 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns: built, with [results](apps/web/benchmark/RESULTS.md). The app's extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider                                                                                                                                                                      |
+| 3. Trained models | A recall ranker and a "worth remembering" classifier, run in the browser                                               | Both are trained and evaluated on the benchmark's data, with results for the [ranker](research/ranker/RESULTS.md) and the [classifier](research/salience/RESULTS.md). Neither is in the app: the ranker is fitted on another kind of text ([#28](../../issues/28)), and the classifier is not a better gate than the hand-written score ([#32](../../issues/32)). |
+| 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                                                                                                                                                                                                  |
 
 One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
 
@@ -89,9 +89,18 @@ The benchmark's scores were used to learn the weights that the app sets by hand.
 - **Learning the app's own two weights, for the model and for recency, does no better than the model alone.** The fit gives recency a negative weight, where the app's formula gives it a fifth of the score, and the result hardly depends on that weight unless it is large and positive.
 - It is a ranker for raw conversation turns, and it is not in the app. The app ranks extracted statements with an importance each, which this data does not have. Whether any of this carries over is the open question ([#28](../../issues/28)).
 
+### What a learned classifier says
+
+Before a message goes to the model that extracts memories, a hand-written score decides whether it is worth sending. A classifier on the sentence vector was trained to do that instead, with the turns the dataset's own observations cite as the ones worth keeping. The [results](research/salience/RESULTS.md) are from conversations it did not see.
+
+- **It ranks turns better than the hand-written score**, by a margin that is established.
+- **It is not shown to see more than how long a turn is.** A classifier that is given only the number of words does as well.
+- **As a gate it is no better.** At the share of turns the app's gate lets through, none of the classifiers tried is shown to let more of the turns worth keeping through. The hand-written score stays in the app.
+- The labels are another extractor's choices on another kind of text. Measuring the gate against the app's own extractor needs a model provider ([#32](../../issues/32)).
+
 ### What is hand-set, and will be measured
 
-The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. The similarity cut-offs are fitted on a small hand-written set with no held-out split. Stages 2 and 3 exist to measure and replace them.
+The scoring weights, the salience gate that decides whether a message is worth extracting from, and the forgetting curve are documented baselines, not tuned results. The similarity cut-offs are fitted on a small hand-written set with no held-out split. Stages 2 and 3 exist to measure them, and to replace them where something measurably better is found. So far the gate has held up, and the ranking weights have not.
 
 ## Privacy
 
@@ -118,7 +127,7 @@ It works with no keys and without the model: replies are scripted, memories are 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
 pnpm fetch-benchmark-data && pnpm benchmark   # rerun the retrieval benchmark (about four minutes)
-pnpm research:ranker   # export the benchmark's scores, fit the ranker, evaluate it (needs uv, about six minutes)
+pnpm research   # export the benchmark's scores, then fit and evaluate the ranker and the classifier (needs uv, about six minutes)
 pnpm e2e            # browser tests against the built app (see e2e/README.md)
 ```
 
@@ -168,4 +177,4 @@ Built by Belhassen Ouerghi, founder of Kertus AI, the company behind [PrivatRAG]
 
 The code is under the [MIT licence](LICENSE).
 
-The files in [`research/ranker`](research/ranker) are different. The weights and results there are derived from LoCoMo, which is licensed CC BY-NC 4.0: they are offered for non-commercial use only, and the MIT licence does not cover them.
+The files in [`research/ranker`](research/ranker) and [`research/salience`](research/salience) are different. The weights and results there are derived from LoCoMo, which is licensed CC BY-NC 4.0: they are offered for non-commercial use only, and the MIT licence does not cover them.
