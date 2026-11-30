@@ -1,12 +1,12 @@
 import numpy as np
 import pytest
 
+from common.intervals import mean_interval
 from ranker.metrics import (
     all_in_top,
     chance_all_in_top,
     cluster_interval,
     jackknife_interval,
-    mean_interval,
     paired_difference,
     worst_rank_of_evidence,
 )

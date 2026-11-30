@@ -39,6 +39,13 @@ export interface Conversation {
   id: string;
   turns: Turn[];
   questions: Question[];
+  /**
+   * Ids of the turns that the dataset's own observations cite, in the order of the conversation.
+   * The dataset comes with short statements about each speaker, written by a language model
+   * session by session, and each names the turn it was taken from. A turn that is cited is one
+   * an extractor found something worth keeping in.
+   */
+  observed: string[];
 }
 
 export interface Loaded {
@@ -103,6 +110,26 @@ export function readEvidence(value: unknown): Evidence {
   return { ids: [...ids], malformed };
 }
 
+/**
+ * The turns cited by the observations of one conversation. They are filed by session and then
+ * by speaker, each as a statement and the turn or turns it was taken from. A citation of a turn
+ * the conversation does not have is ignored.
+ */
+function readObserved(observation: unknown, turns: readonly Turn[]): string[] {
+  const cited = new Set<string>();
+  const lists = (value: unknown): unknown[] =>
+    value !== null && typeof value === 'object' ? Object.values(value) : [];
+  for (const bySpeaker of lists(observation)) {
+    for (const entries of lists(bySpeaker)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (Array.isArray(entry)) for (const id of readEvidence(entry[1]).ids) cited.add(id);
+      }
+    }
+  }
+  return turns.filter((turn) => cited.has(turn.id)).map((turn) => turn.id);
+}
+
 interface RawTurn {
   speaker?: unknown;
   dia_id?: unknown;
@@ -115,7 +142,12 @@ export function parseLocomo(raw: unknown): Loaded {
   const excluded = { noEvidence: 0, unknownEvidence: 0, malformedEvidence: 0 };
 
   const conversations = raw.map((entry, position): Conversation => {
-    const sample = entry as { sample_id?: unknown; conversation?: Record<string, unknown>; qa?: unknown[] };
+    const sample = entry as {
+      sample_id?: unknown;
+      conversation?: Record<string, unknown>;
+      qa?: unknown[];
+      observation?: unknown;
+    };
     const id = typeof sample.sample_id === 'string' ? sample.sample_id : `conversation-${position + 1}`;
     const conversation = sample.conversation ?? {};
 
@@ -170,7 +202,7 @@ export function parseLocomo(raw: unknown): Loaded {
         evidence,
       });
     });
-    return { id, turns, questions };
+    return { id, turns, questions, observed: readObserved(sample.observation, turns) };
   });
 
   return { conversations, excluded };

@@ -218,8 +218,8 @@ jobs:
       - name: Fetch the benchmark data
         run: pnpm fetch-benchmark-data
 
-      # The ranker is trained on the scores the benchmark computes, exported by the same code and model,
-      # once for each of the two ways the benchmark presents a turn.
+      # Both models are trained on what the benchmark computes, exported by the same code and model:
+      # the scores of every turn for every question, and one row per turn for the classifier.
       - name: Export the features
         run: pnpm benchmark:features
 
@@ -232,7 +232,7 @@ jobs:
       - name: Install the Python dependencies
         run: uv sync --project research --locked
 
-      # Lint, the tests (three of them run on the real features), and a recomputation of the committed
+      # Lint, the tests (four of them run on the real features), and a recomputation of the committed
       # results: the numbers must agree within a stated tolerance, and the report and the weights file
       # must be exactly what the committed numbers give.
       - name: Lint, test and recompute the results

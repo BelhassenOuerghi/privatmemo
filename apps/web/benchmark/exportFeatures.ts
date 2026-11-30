@@ -15,10 +15,14 @@
  * they are derived from the dataset): `locomo-<presentation>.f32`, one row of 32-bit floats
  * per question and turn, and `locomo-<presentation>.json`, which names the columns and says
  * which rows belong to which question.
+ *
+ * A third pair, `locomo-turns.f32` and `.json`, has one row per turn and no question: what a
+ * classifier that decides whether a message is worth remembering needs. See `TURN_COLUMNS`.
  */
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { cosine, HashingEmbedder, tokenize } from '@privatmemo/core';
+import { cosine, HashingEmbedder, salience, tokenize } from '@privatmemo/core';
 import { loadLocalEncoder } from '../calibration/loadModel';
+import { SENTENCE_MODEL } from '../src/embedding/model';
 import { parseLocomo } from './locomo';
 import { VARIANTS } from './presentation';
 import { bm25Scores } from './retrievers';
@@ -39,6 +43,21 @@ export const COLUMNS = [
   'age_days',
   /** Where the turn is in the conversation: 0 for the first turn, 1 for the last. */
   'position',
+] as const;
+
+/**
+ * The columns of the turn file, in order, before the two vectors of the turn's bare text:
+ * the sentence model's, then the hashing embedder's.
+ */
+export const TURN_COLUMNS = [
+  /** 1 when an observation of the dataset cites the turn, else 0. */
+  'label',
+  /** The app's hand-written salience score for the text, between 0 and 1. */
+  'salience',
+  /** 1 when that score passes the app's gate and the message would go to the extractor. */
+  'gate',
+  /** How many words the text has. */
+  'words',
 ] as const;
 
 const HALF_LIFE_DAYS = 30;
@@ -73,11 +92,30 @@ for (const variant of VARIANTS) {
   const rows: number[] = [];
   const questions: QuestionRows[] = [];
   let rowCount = 0;
+  // The turn file is about the bare text, as a message is when it is typed into the app.
+  const turnRows: number[] = [];
+  const turns: { id: string; conversation: string }[] = [];
 
   for (const conversation of conversations) {
     const texts = conversation.turns.map(variant.render);
     const modelVectors = await encoder.embed(texts);
     const hashVectors = await hashing.embed(texts);
+    if (variant.key === 'text') {
+      const observed = new Set(conversation.observed);
+      conversation.turns.forEach((turn, index) => {
+        const text = texts[index] ?? '';
+        const scored = salience(text);
+        turnRows.push(
+          observed.has(turn.id) ? 1 : 0,
+          scored.score,
+          scored.worthRemembering ? 1 : 0,
+          text.trim() === '' ? 0 : text.trim().split(/\s+/).length,
+          ...(modelVectors[index] ?? []),
+          ...(hashVectors[index] ?? []),
+        );
+        turns.push({ id: turn.id, conversation: conversation.id });
+      });
+    }
     const documents = texts.map((text) => tokenize(text));
     // As in the benchmark: the newest dated turn is "now", and a turn without a date has no recency.
     const times = conversation.turns.map((turn) => turn.time).filter((time): time is number => time !== null);
@@ -121,4 +159,26 @@ for (const variant of VARIANTS) {
   console.log(
     `${variant.label}: wrote ${rowCount} rows of ${COLUMNS.length} columns for ${questions.length} questions`,
   );
+
+  if (turns.length > 0) {
+    const width = turnRows.length / turns.length;
+    await writeFile(new URL('locomo-turns.f32', folder), Buffer.from(Float32Array.from(turnRows).buffer));
+    await writeFile(
+      new URL('locomo-turns.json', folder),
+      `${JSON.stringify({
+        dataset: 'locomo',
+        revision: manifest.revision,
+        presentation: variant.key,
+        columns: TURN_COLUMNS,
+        vectors: [
+          { name: 'model', embedder: SENTENCE_MODEL.embedderId, dim: SENTENCE_MODEL.dim },
+          { name: 'hashing', embedder: hashing.id, dim: hashing.dim },
+        ],
+        width,
+        rows: turns.length,
+        turns,
+      })}\n`,
+    );
+    console.log(`Turns: wrote ${turns.length} rows of ${width} values`);
+  }
 }

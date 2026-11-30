@@ -3,19 +3,12 @@ from pathlib import Path
 
 import pytest
 
-from ranker.__main__ import (
-    OUTPUT,
-    TOLERANCE,
-    check,
-    differences,
-    files,
-    largest_difference,
-    reads_differently,
-    wording,
-)
+from common.checking import TOLERANCE, differences, largest_difference, reads_differently, wording
+from common.prose import EDGE, verdict
+from ranker.__main__ import OUTPUT, check, files
 from ranker.data import DEFAULT_FOLDER, TEXT_ONLY, WITH_SPEAKER, is_present, load
 from ranker.rankers import BM25, FUSION, HAND_SET_NAME, HASHING, MODEL, SUM
-from ranker.report import EDGE, LEARNED, compute, render, verdict, weights_file
+from ranker.report import LEARNED, compute, render, weights_file
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 
