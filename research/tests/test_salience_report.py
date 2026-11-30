@@ -4,9 +4,25 @@ import pytest
 
 from common.checking import differences
 from salience.__main__ import OUTPUT, check, files
-from salience.classify import CANDIDATE, HAND_WRITTEN, HASHING, INPUTS, LENGTH, MODEL, MODEL_AND_LENGTH
+from salience.classify import (
+    CANDIDATE,
+    HAND_WRITTEN,
+    HASHING,
+    INPUTS,
+    LENGTH,
+    MODEL,
+    MODEL_AND_LENGTH,
+    Classifier,
+)
 from salience.data import is_present, load
-from salience.evaluate import auroc, held_out, pass_rate, recall, recall_at_the_same_number
+from salience.evaluate import (
+    auroc,
+    held_out,
+    pass_rate,
+    recall,
+    recall_at_the_same_number,
+    with_ties_ordered_by,
+)
 from salience.report import OTHER_SHARES, compute, render, weights_file
 
 
@@ -79,13 +95,26 @@ def test_what_the_report_computes_is_what_the_evaluation_gives(made_up):
         (pass_rate(turns, run.passes) - pass_rate(turns, turns.gate)).mean()
     )
 
-    # At another share: the classifier's recall minus the hand-written score's at the same number of turns.
-    there = made_up["at_other_costs"][CANDIDATE]["0.3"]
-    passes = run.passes_at[0.3]
-    its = recall_at_the_same_number(turns, turns.salience, passes)
-    assert there["recall"]["mean"] == pytest.approx(recall(turns, passes).mean())
-    assert there["hand_written"]["mean"] == pytest.approx(its.mean())
-    assert there["difference"]["mean"] == pytest.approx((recall(turns, passes) - its).mean())
+    # At other shares: each classifier's recall minus the hand-written score's at the number of turns that
+    # classifier passes, with the score's ties in a random order and with the longer turn first.
+    by_length = with_ties_ordered_by(turns.salience, turns.words)
+    for name, share in ((CANDIDATE, 0.3), (CANDIDATE, 0.5), (LENGTH, 0.2), (MODEL_AND_LENGTH, 0.4)):
+        passes = held_out(turns, INPUTS[name], shares=OTHER_SHARES).passes_at[share]
+        there = made_up["at_other_costs"][name][f"{share:g}"]
+        at_random = recall_at_the_same_number(turns, turns.salience, passes)
+        longer_first = recall_at_the_same_number(turns, by_length, passes)
+        assert there["passes"]["mean"] == pytest.approx(pass_rate(turns, passes).mean())
+        assert there["recall"]["mean"] == pytest.approx(recall(turns, passes).mean())
+        assert there["hand_written_at_random"]["mean"] == pytest.approx(at_random.mean())
+        assert there["against_at_random"]["mean"] == pytest.approx((recall(turns, passes) - at_random).mean())
+        assert there["hand_written_by_length"]["mean"] == pytest.approx(longer_first.mean())
+        assert there["against_by_length"]["mean"] == pytest.approx(
+            (recall(turns, passes) - longer_first).mean()
+        )
+    # The shares differ from one another, and so do the classifiers.
+    shares = made_up["at_other_costs"][CANDIDATE]
+    assert shares["0.2"]["passes"]["mean"] < shares["0.3"]["passes"]["mean"] < shares["0.5"]["passes"]["mean"]
+    assert made_up["at_other_costs"][LENGTH]["0.3"]["recall"] != shares["0.3"]["recall"]
 
     # The hand-written score's own settings: one per value, each passing at least as much as the one before.
     steps = made_up["settings_of_the_hand_written_score"]
@@ -111,6 +140,12 @@ def test_what_the_report_computes_is_what_the_evaluation_gives(made_up):
     ]
     for entry in made_up["sensitivity"]:
         assert entry["against_the_hand_written_score"]["mean"] == pytest.approx(entry["auroc"] - hand.mean())
+        setting = Classifier(regularisation=entry["regularisation"], standardise=entry["standardised"])
+        again = auroc(turns, held_out(turns, INPUTS[CANDIDATE], settings=setting).scores)
+        assert entry["auroc"] == pytest.approx(again.mean())
+    # The row with standardised inputs is a fit of its own, not the plain one again.
+    standardised = made_up["sensitivity"][-1]
+    assert standardised["standardised"] and standardised["auroc"] != pytest.approx(mine.mean(), abs=1e-9)
 
 
 def test_the_weights_file_is_the_candidate_and_says_it_is_not_for_commercial_use(made_up):
@@ -217,36 +252,75 @@ def gate_results(results, candidate, others):
     return changed
 
 
-def lower_costs(results, candidate, others):
-    """The results with the difference to the hand-written score set at every other share of turns."""
+def lower_costs(results, candidate, others, at_random="ahead"):
+    """The results with the gate passing 58.8% of turns and the difference at every lower share set.
+
+    `candidate` and `others` name the verdict against the hand-written score with its ties ordered
+    by length, for the candidate and for every other classifier.
+    """
     changed = copy(results)
+    changed["gate"]["passes"] = {"mean": 0.588, "low": 0.56, "high": 0.62}
+    changed["settings_of_the_hand_written_score"] = [
+        {"at_least": 0.85, "passes": 0.052, "recall": 0.094},
+        {"at_least": 0.55, "passes": 0.111, "recall": 0.219},
+        {"at_least": 0.45, "passes": 0.588, "recall": 0.811},
+        {"at_least": 0.1, "passes": 0.98, "recall": 0.996},
+        {"at_least": 0.0, "passes": 1.0, "recall": 1.0},
+    ]
     for name, by_share in changed["at_other_costs"].items():
-        low, high = INTERVALS[candidate if name == CANDIDATE else others]
         for entry in by_share.values():
-            entry["difference"] = {"mean": (low + high) / 2, "low": low, "high": high}
+            pairs = (
+                ("against_by_length", candidate if name == CANDIDATE else others),
+                ("against_at_random", at_random),
+            )
+            for key, which in pairs:
+                low, high = INTERVALS[which]
+                entry[key] = {"mean": (low + high) / 2, "low": low, "high": high}
     return changed
 
 
+def set_at(results, name, share, which):
+    low, high = INTERVALS[which]
+    results["at_other_costs"][name][share]["against_by_length"] = {
+        "mean": (low + high) / 2,
+        "low": low,
+        "high": high,
+    }
+
+
 def test_the_outcome_for_the_apps_gate_follows_what_the_classifiers_do_at_its_cost_and_below(made_up):
+    # Ahead of a random order among the ties, level with the longer turn first: the length does it.
     nothing = render(lower_costs(gate_results(made_up, "level", "level"), "level", "level"))
     assert "it is not shown to let more of the cited turns through, or fewer.**" in nothing
-    assert "**Set to pass fewer turns, it is not shown to do better than the hand-written score.**" in nothing
     assert (
-        "**So nothing here is a reason to replace the app's gate**, at the share of turns it passes today or at a lower one."
+        "it is not shown to do better than the hand-written score once that score's ties are ordered by length.**"
         in nothing
     )
+    assert "**So nothing here is a reason to replace the app's gate.**" in nothing
+    assert "the length of the turn gives one that no classifier here is shown to beat" in nothing
+    assert "a learned score is the way" not in nothing
+
+    behind = render(lower_costs(gate_results(made_up, "level", "level"), "behind", "level"))
+    assert (
+        "it does worse than the hand-written score once that score's ties are ordered by length.**" in behind
+    )
+    assert "**So nothing here is a reason to replace the app's gate.**" in behind
 
     cheaper = render(lower_costs(gate_results(made_up, "level", "level"), "ahead", "level"))
+    assert "than the hand-written score, even with that score's ties ordered by length.**" in cheaper
+    assert "To pass fewer, a learned score is the way.**" in cheaper
     assert (
-        "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can.**"
+        "ahead of the hand-written score even with its ties ordered by length: sentence model vector."
         in cheaper
     )
-    assert "nothing here is a reason to replace it. To pass fewer, a learned score is the way.**" in cheaper
 
     at_the_gate = render(lower_costs(gate_results(made_up, "ahead", "level"), "level", "level"))
     assert ", it lets more of the cited turns through.**" in at_the_gate
     assert "nothing here is a reason to replace" not in at_the_gate
-    assert "a learned classifier lets more of the cited turns through than the gate" in at_the_gate
+    assert (
+        "a learned classifier lets more of the cited turns through than the gate**: sentence model vector."
+        in at_the_gate
+    )
 
     # Another classifier ahead at the gate is enough for the outcome to change, whatever the candidate does.
     another = render(lower_costs(gate_results(made_up, "behind", "ahead"), "level", "level"))
@@ -254,15 +328,78 @@ def test_the_outcome_for_the_apps_gate_follows_what_the_classifiers_do_at_its_co
     assert "nothing here is a reason to replace" not in another
 
 
-def test_ahead_at_some_lower_shares_and_not_at_others_is_said_so(made_up):
-    mixed = lower_costs(made_up, "level", "level")
-    low, high = INTERVALS["ahead"]
-    mixed["at_other_costs"][CANDIDATE]["0.3"]["difference"] = {
-        "mean": (low + high) / 2,
-        "low": low,
-        "high": high,
-    }
-    assert "than the hand-written score can, at some shares and not at others.**" in render(mixed)
+def test_every_classifier_counts_below_the_gate_not_only_the_candidate_and_the_best(made_up):
+    # The candidate level, every other classifier ahead at every lower share.
+    others = render(lower_costs(gate_results(made_up, "level", "level"), "level", "ahead"))
+    assert "To pass fewer, a learned score is the way.**" in others
+    assert "nothing here is a reason to replace the app's gate.**" not in others
+    outcome = next(line for line in others.split("\n") if "To pass fewer, a learned score is the way" in line)
+    for name in (LENGTH, HASHING, MODEL_AND_LENGTH):
+        assert f"{name[0].lower()}{name[1:]}" in outcome.split("ties ordered by length: ")[-1]
+
+
+def test_one_share_ahead_is_not_the_strong_conclusion(made_up):
+    mixed = lower_costs(gate_results(made_up, "level", "level"), "behind", "behind")
+    set_at(mixed, MODEL_AND_LENGTH, "0.3", "ahead")
+    text = render(mixed)
+    assert "a learned score is the way" not in text
+    assert "and below it the picture is mixed.**" in text
+    assert "ahead at some lower shares and not at others: sentence model vector and length." in text
+    # The candidate is behind everywhere, and its own heading says so.
+    assert "it does worse than the hand-written score once that score's ties are ordered by length.**" in text
+
+    # A classifier that is neither the candidate nor the best at ranking counts as well.
+    best = max(made_up["methods"], key=lambda name: made_up["methods"][name]["auroc"]["mean"])
+    other = next(name for name in (LENGTH, HASHING, MODEL_AND_LENGTH) if name != best)
+    elsewhere = lower_costs(gate_results(made_up, "level", "level"), "level", "level")
+    set_at(elsewhere, other, "0.2", "ahead")
+    assert f"ahead at some lower shares and not at others: {other[0].lower()}{other[1:]}." in render(
+        elsewhere
+    )
+
+    some = lower_costs(gate_results(made_up, "level", "level"), "level", "level")
+    set_at(some, CANDIDATE, "0.3", "ahead")
+    assert (
+        "it is ahead of the hand-written score with its ties ordered by length at some shares and not at others.**"
+        in render(some)
+    )
+    worse_at_some = lower_costs(gate_results(made_up, "level", "level"), "level", "level")
+    set_at(worse_at_some, CANDIDATE, "0.4", "behind")
+    assert "once that score's ties are ordered by length, and worse at some shares.**" in render(
+        worse_at_some
+    )
+
+
+def test_only_shares_below_what_the_gate_passes_count_as_passing_fewer(made_up):
+    # A gate that passes a fifth of the turns: none of the shares tried is clearly fewer.
+    tight = lower_costs(gate_results(made_up, "level", "level"), "ahead", "ahead")
+    tight["gate"]["passes"] = {"mean": 0.22, "low": 0.2, "high": 0.24}
+    text = render(tight)
+    assert "Set to pass fewer turns" not in text and "To pass fewer" not in text
+    assert (
+        "**So nothing here is a reason to replace the app's gate**: at the share of turns it passes" in text
+    )
+    # A gate at 45%: 20, 30 and 40% are fewer, and only they are quoted in the conclusion.
+    wider = lower_costs(gate_results(made_up, "level", "level"), "level", "level")
+    wider["gate"]["passes"] = {"mean": 0.45, "low": 0.43, "high": 0.47}
+    sentence = next(
+        line for line in render(wider).split("\n") if line.startswith("- **Set to pass fewer turns")
+    )
+    assert " at 20%" in sentence and " at 40%" in sentence and " at 50%" not in sentence
+
+
+def test_the_next_setting_below_the_gate_is_read_from_the_settings_of_the_score(made_up):
+    text = render(lower_costs(gate_results(made_up, "level", "level"), "level", "level"))
+    assert "has 5 values. Below the 58.8% of turns its gate passes, its next setting passes 11.1%" in text
+    # The widest gap among the settings is elsewhere; the one that matters is still the one below the gate.
+    changed = lower_costs(gate_results(made_up, "level", "level"), "level", "level")
+    changed["settings_of_the_hand_written_score"] = [
+        {"at_least": 0.9, "passes": 0.02, "recall": 0.05},
+        {"at_least": 0.55, "passes": 0.5, "recall": 0.7},
+        {"at_least": 0.45, "passes": 0.588, "recall": 0.811},
+        {"at_least": 0.0, "passes": 1.0, "recall": 1.0},
+    ]
+    assert "its next setting passes 50.0%" in render(changed)
 
 
 def test_the_cost_is_called_the_gates_only_when_the_classifier_passes_about_as_much(made_up):
@@ -277,18 +414,6 @@ def test_the_cost_is_called_the_gates_only_when_the_classifier_passes_about_as_m
     assert "**Near the cost of the app's gate, " in render(
         far
     ) and "**At the cost of the app's gate, " not in render(far)
-
-
-def test_the_gap_in_what_the_hand_written_score_can_pass_is_read_from_its_settings(made_up):
-    changed = copy(made_up)
-    changed["settings_of_the_hand_written_score"] = [
-        {"at_least": 0.85, "passes": 0.111, "recall": 0.219},
-        {"at_least": 0.45, "passes": 0.588, "recall": 0.811},
-        {"at_least": 0.1, "passes": 1.0, "recall": 1.0},
-    ]
-    text = render(changed)
-    assert "has 3 values, so as a gate it can pass 11.1%, 58.8%, 100.0% of turns" in text
-    assert "the widest gap is from 11.1% to 58.8%" in text
 
 
 def test_the_best_at_ranking_is_named_when_it_is_not_the_candidate(made_up):

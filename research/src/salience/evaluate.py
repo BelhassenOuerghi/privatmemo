@@ -12,7 +12,8 @@ gate does, found on the conversations it was fitted on.
 
 A third thing was added after the first results, and is reported as such: the same comparison
 at other shares of turns passed. The hand-written score has few values and so few shares it
-can be set to; for any other it is given a random order among the turns it scores the same.
+can be set to. For any other it needs an order among the turns it scores the same, and two are
+tried: a random one, and the longer turn first.
 """
 
 from __future__ import annotations
@@ -172,6 +173,8 @@ def expected_recall_of_the_top(labels: np.ndarray, scores: np.ndarray, count: in
     Whole blocks of equal scores pass from the top down while they fit. Of the block that does
     not fit, the turns that pass are drawn at random, so its cited turns pass in proportion.
     """
+    if not labels.any():
+        return float("nan")
     hits, left = 0.0, float(count)
     for value in np.unique(scores)[::-1]:
         block = scores == value
@@ -182,6 +185,16 @@ def expected_recall_of_the_top(labels: np.ndarray, scores: np.ndarray, count: in
             hits += left * cited / size
             break
     return hits / labels.sum()
+
+
+def with_ties_ordered_by(scores: np.ndarray, order: np.ndarray) -> np.ndarray:
+    """The ranking of `scores`, with the turns it scores the same put in the order of `order`, highest first.
+
+    Turns that are the same in both stay tied.
+    """
+    first = np.unique(scores, return_inverse=True)[1]
+    second = np.unique(order, return_inverse=True)[1]
+    return first * (second.max() + 1.0) + second
 
 
 def recall_at_the_same_number(turns: Turns, scores: np.ndarray, passes: np.ndarray) -> np.ndarray:

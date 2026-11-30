@@ -5,7 +5,6 @@ As in the ranker's report, every sentence that states a direction is chosen from
 
 from __future__ import annotations
 
-from itertools import pairwise
 from typing import Any
 
 import numpy as np
@@ -27,6 +26,7 @@ from .evaluate import (
     recall,
     recall_at_the_same_number,
     shuffle_within_conversations,
+    with_ties_ordered_by,
 )
 
 #: Settings tried after the fact, on the candidate: the regularisation, and whether the inputs are standardised.
@@ -65,8 +65,10 @@ def compute(turns: Turns) -> dict[str, Any]:
 
     # Added after the first results: the same comparison at other shares of turns passed. The
     # hand-written score has few values, so few shares it can be set to. At any other it is
-    # measured at the number of turns the classifier passes in each conversation, with a
-    # random order among the turns it scores the same.
+    # measured at the number of turns the classifier passes in each conversation, and needs an
+    # order among the turns it scores the same. Two are tried: a random one, which is the least
+    # it could do, and the longer turn first, which needs no fitting either.
+    by_length = with_ties_ordered_by(turns.salience, turns.words)
     settings_of_the_score = [
         {
             "at_least": float(value),
@@ -80,12 +82,16 @@ def compute(turns: Turns) -> dict[str, Any]:
         at_other_costs[name] = {}
         for share in OTHER_SHARES:
             passes = run.passes_at[share]
-            mine, its = recall(turns, passes), recall_at_the_same_number(turns, turns.salience, passes)
+            mine = recall(turns, passes)
+            at_random = recall_at_the_same_number(turns, turns.salience, passes)
+            longer_first = recall_at_the_same_number(turns, by_length, passes)
             at_other_costs[name][f"{share:g}"] = {
                 "passes": _interval(pass_rate(turns, passes)),
                 "recall": _interval(mine),
-                "hand_written": _interval(its),
-                "difference": _interval(mine - its),
+                "hand_written_at_random": _interval(at_random),
+                "against_at_random": _interval(mine - at_random),
+                "hand_written_by_length": _interval(longer_first),
+                "against_by_length": _interval(mine - longer_first),
             }
 
     # Checks, all on the candidate. Fitted on labels moved to random turns it should rank no
@@ -319,37 +325,68 @@ def render(results: dict[str, Any]) -> str:
     else:
         best_reading = ""
 
-    # At other costs. The widest stretch of shares the hand-written score cannot be set to:
-    reachable = sorted(step["passes"] for step in steps)
-    below, above = max(pairwise(reachable), key=lambda pair: pair[1] - pair[0], default=(0.0, 1.0))
-    lower = {name: [verdict(elsewhere[name][share]["difference"]) for share in shares] for name in elsewhere}
-    named = [candidate] + ([best] if best_reading else [])
+    # At other costs. Only shares clearly below the one the gate passes are "fewer turns". Just
+    # below the gate's own setting is the hand-written score's next one, and between the two
+    # every turn has the same score, so the order among them decides everything there.
+    gate_share = gate["passes"]["mean"]
+    lower_shares = [share for share in shares if float(share) < gate_share - 0.03]
+    settings_below = [step["passes"] for step in steps if step["passes"] < gate_share - 1e-9]
+    next_below = max(settings_below, default=0.0)
 
-    def at_each_share(name: str) -> str:
+    def verdicts_below(name: str, opponent: str) -> list[str]:
+        return [verdict(elsewhere[name][share][opponent]) for share in lower_shares]
+
+    def at_each_share(name: str, opponent: str) -> str:
         return ", ".join(
-            f"{_points_judged(elsewhere[name][share]['difference'])} at {of_turns(share)}" for share in shares
+            f"{_points_judged(elsewhere[name][share][opponent])} at {of_turns(share)}"
+            for share in lower_shares
         )
 
-    if all(word == "ahead" for word in lower[candidate]):
-        cheaper = "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can.**"
-    elif "ahead" in lower[candidate]:
-        cheaper = "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can, at some shares and not at others.**"
-    else:
-        cheaper = "**Set to pass fewer turns, it is not shown to do better than the hand-written score.**"
-    cheaper += f" This comparison was added after the first results. The hand-written score has {len(steps)} values, so as a gate it can pass {', '.join(pct(share) for share in reachable)} of turns and nothing in between; the widest gap is from {pct(below)} to {pct(above)}. To compare elsewhere, it is given a random order among the turns it scores the same. In points of the cited turns passed, the candidate against it is {at_each_share(candidate)}."
-    if best_reading:
-        cheaper += f" {best} is {at_each_share(best)}."
+    def cell(entry: dict[str, float]) -> str:
+        return f"{_points_interval(entry)}, {IN_A_CELL[verdict(entry)]}"
 
-    nobody_ahead_at_the_gate = all(
-        verdict(entry["recall_against_the_gate"]) != "ahead" for entry in at_cost.values()
-    )
-    somebody_ahead_below = any("ahead" in lower[name] for name in named)
-    if not nobody_ahead_at_the_gate:
-        outcome = "**At the app's own cost, a learned classifier lets more of the cited turns through than the gate.** Whether that holds for the app's own messages is the open question below."
-    elif somebody_ahead_below:
-        outcome = f"**So at the share of turns the gate passes today, nothing here is a reason to replace it. To pass fewer, a learned score is the way.** At today's share none of the learned classifiers is shown to let more of the cited turns through. Below it, the hand-written score has no setting of its own until {pct(below)}, and a learned score lets more of the cited turns through than the hand-written one given a random order. Passing fewer turns also loses cited ones, whichever score decides. Whether that is wanted is a question about the app's daily quota, not about the classifier."
+    against_length = verdicts_below(candidate, "against_by_length")
+    ahead, behind = against_length.count("ahead"), against_length.count("behind")
+    if not lower_shares:
+        cheaper = ""
     else:
-        outcome = "**So nothing here is a reason to replace the app's gate**, at the share of turns it passes today or at a lower one."
+        if ahead == len(lower_shares):
+            cheaper = "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score, even with that score's ties ordered by length.**"
+        elif ahead > 0:
+            cheaper = "**Set to pass fewer turns, it is ahead of the hand-written score with its ties ordered by length at some shares and not at others.**"
+        elif behind == len(lower_shares):
+            cheaper = "**Set to pass fewer turns, it does worse than the hand-written score once that score's ties are ordered by length.**"
+        elif behind > 0:
+            cheaper = "**Set to pass fewer turns, it does no better than the hand-written score once that score's ties are ordered by length, and worse at some shares.**"
+        else:
+            cheaper = "**Set to pass fewer turns, it is not shown to do better than the hand-written score once that score's ties are ordered by length.**"
+        cheaper += f" This comparison was added after the first results, and its shares were picked then. The hand-written score has {len(steps)} values. Below the {pct(gate_share)} of turns its gate passes, its next setting passes {pct(next_below)}, and every turn in between has the same score, so what order they are put in decides everything there. With a random order, the candidate against it, in points of the cited turns passed, is {at_each_share(candidate, 'against_at_random')}. With the longer turn first, which needs no fitting, it is {at_each_share(candidate, 'against_by_length')}."
+        if best_reading:
+            cheaper += f" {best}: {at_each_share(best, 'against_at_random')} with a random order, and {at_each_share(best, 'against_by_length')} with the longer turn first."
+
+    ahead_at_the_gate = [
+        name for name, entry in at_cost.items() if verdict(entry["recall_against_the_gate"]) == "ahead"
+    ]
+    always_ahead_below = [
+        name
+        for name in learned
+        if lower_shares and all(word == "ahead" for word in verdicts_below(name, "against_by_length"))
+    ]
+    sometimes_ahead_below = [name for name in learned if "ahead" in verdicts_below(name, "against_by_length")]
+
+    def listed(names: list[str]) -> str:
+        return "; ".join(f"{name[0].lower()}{name[1:]}" for name in names)
+
+    if ahead_at_the_gate:
+        outcome = f"**At the app's own cost, a learned classifier lets more of the cited turns through than the gate**: {listed(ahead_at_the_gate)}. Whether that holds for the app's own messages is the open question below."
+    elif always_ahead_below:
+        outcome = f"**So at the share of turns the gate passes today, nothing here is a reason to replace it. To pass fewer, a learned score is the way.** At today's share none of the learned classifiers is shown to let more of the cited turns through. At every lower share tried, these are ahead of the hand-written score even with its ties ordered by length: {listed(always_ahead_below)}."
+    elif sometimes_ahead_below:
+        outcome = f"**So at the share of turns the gate passes today, nothing here is a reason to replace it, and below it the picture is mixed.** At today's share none of the learned classifiers is shown to let more of the cited turns through. Against the hand-written score with its ties ordered by length, these are ahead at some lower shares and not at others: {listed(sometimes_ahead_below)}."
+    elif lower_shares:
+        outcome = "**So nothing here is a reason to replace the app's gate.** At the share of turns it passes today, none of the learned classifiers is shown to let more of the cited turns through. To pass fewer, the hand-written score needs an order among the turns it scores the same, and the length of the turn gives one that no classifier here is shown to beat."
+    else:
+        outcome = "**So nothing here is a reason to replace the app's gate**: at the share of turns it passes, none of the learned classifiers is shown to let more of the cited turns through."
 
     seen = controls["fitted_on_everything"]
     gap = seen["difference"]["mean"]
@@ -481,7 +518,7 @@ def render(results: dict[str, Any]) -> str:
             ],
         ),
         "## As a gate, at other costs",
-        f"Added after the first results: the comparison above is at one share of turns only. The hand-written score has {len(steps)} values. Used as a gate at each of them, it passes:",
+        f"Added after the first results, with shares picked then: the comparison above is at one share of turns only. The hand-written score has {len(steps)} values. Used as a gate at each of them, it passes:",
         table(
             ["Score at least", *[f"{step['at_least']:g}" for step in steps]],
             [
@@ -489,20 +526,36 @@ def render(results: dict[str, Any]) -> str:
                 ["Of the cited turns, passes", *[pct(step["recall"]) for step in steps]],
             ],
         ),
-        "It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on, and the hand-written score is measured at the number of turns the classifier passes in the conversation left out, with a random order among the turns it scores the same. Cited turns passed, in points, the classifier against the hand-written score:",
+        "It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on. What it then passes on the conversation left out, of all turns and of the cited ones:",
         table(
-            ["Classifier", *[f"{of_turns(share)} of turns" for share in shares]],
+            ["Classifier", *[f"Asked for {of_turns(share)}" for share in shares]],
             [
-                [name, *[_points_interval(elsewhere[name][share]["difference"]) for share in shares]]
+                [
+                    name,
+                    *[
+                        f"{pct(elsewhere[name][share]['passes']['mean'])} of turns, {pct(elsewhere[name][share]['recall']['mean'])} of the cited"
+                        for share in shares
+                    ],
+                ]
                 for name in learned
             ],
         ),
-        "Is the difference established?",
+        "The hand-written score is measured at the same number of turns in each conversation left out. Where that number falls among turns it scores the same, it needs an order among them, and two are tried. First a random order, which is the least it could do. Cited turns passed, in points, the classifier against it:",
         table(
-            ["Classifier", *[f"{of_turns(share)} of turns" for share in shares]],
-            [[name, *[IN_A_CELL[word] for word in lower[name]]] for name in learned],
+            ["Classifier", *[f"Asked for {of_turns(share)}" for share in shares]],
+            [
+                [name, *[cell(elsewhere[name][share]["against_at_random"]) for share in shares]]
+                for name in learned
+            ],
         ),
-        f"For scale, the candidate passes {', '.join(pct(elsewhere[candidate][share]['recall']['mean']) for share in shares)} of the cited turns at those shares, against {pct(gate['recall']['mean'])} for the app's gate at the share it passes today.",
+        "Then the longer turn first, by the number of words. That needs no fitting either:",
+        table(
+            ["Classifier", *[f"Asked for {of_turns(share)}" for share in shares]],
+            [
+                [name, *[cell(elsewhere[name][share]["against_by_length"]) for share in shares]]
+                for name in learned
+            ],
+        ),
         "## Checks",
         f"All on the candidate, the classifier on the sentence vector. Area under the ROC curve; the shuffles are repeated with {len(setup['seeds'])} seeds and averaged.",
         bullets(
@@ -542,7 +595,7 @@ def render(results: dict[str, Any]) -> str:
                 length,
                 cost,
                 *([best_reading] if best_reading else []),
-                cheaper,
+                *([cheaper] if cheaper else []),
                 outcome,
                 "**What it does not show:** which gate is the better one for the app. The labels are another extractor's choices on another kind of text. The app's extractor keeps what a person says about themselves to a companion; the dataset's observations were written about both sides of a chat between two characters, and cite a large share of all turns. Whether the result carries over needs messages of the app's own kind, labelled by the app's own extractor, which needs a model provider. Until then the hand-written score stays in the app.",
             ]

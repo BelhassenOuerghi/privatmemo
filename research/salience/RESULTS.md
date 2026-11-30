@@ -62,32 +62,39 @@ Of all turns, the share that passes is what the gate costs: each one that passes
 
 ## As a gate, at other costs
 
-Added after the first results: the comparison above is at one share of turns only. The hand-written score has 8 values. Used as a gate at each of them, it passes:
+Added after the first results, with shares picked then: the comparison above is at one share of turns only. The hand-written score has 8 values. Used as a gate at each of them, it passes:
 
 | Score at least | 0.95 | 0.85 | 0.55 | 0.45 | 0.2 | 0.15 | 0.1 | 0 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Of all turns, passes | 0.6% | 5.2% | 11.1% | 58.8% | 59.6% | 59.8% | 98.0% | 100.0% |
 | Of the cited turns, passes | 1.1% | 9.4% | 21.9% | 81.1% | 82.1% | 82.2% | 99.6% | 100.0% |
 
-It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on, and the hand-written score is measured at the number of turns the classifier passes in the conversation left out, with a random order among the turns it scores the same. Cited turns passed, in points, the classifier against the hand-written score:
+It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on. What it then passes on the conversation left out, of all turns and of the cited ones:
 
-| Classifier | 20% of turns | 30% of turns | 40% of turns | 50% of turns |
+| Classifier | Asked for 20% | Asked for 30% | Asked for 40% | Asked for 50% |
 | --- | --- | --- | --- | --- |
-| Sentence model vector and length | +5.1 (+3.5 to +6.7) | +7.4 (+5.5 to +9.2) | +7.2 (+4.3 to +10.2) | +6.0 (+2.3 to +9.7) |
-| Length only | +2.8 (+0.6 to +5.0) | +4.1 (+1.2 to +7.0) | +3.5 (-0.0 to +7.1) | +2.8 (-0.0 to +5.6) |
-| Sentence model vector | +1.8 (+0.0 to +3.6) | +3.7 (+1.9 to +5.4) | +3.4 (+0.4 to +6.5) | +2.4 (-0.3 to +5.2) |
-| Word hashing vector | +1.8 (+0.5 to +3.0) | +3.3 (+1.8 to +4.8) | +3.0 (+1.2 to +4.8) | +1.4 (-0.7 to +3.5) |
+| Sentence model vector and length | 19.6% of turns, 37.6% of the cited | 29.9% of turns, 52.8% of the cited | 40.3% of turns, 65.6% of the cited | 49.6% of turns, 75.7% of the cited |
+| Length only | 21.1% of turns, 37.3% of the cited | 31.6% of turns, 51.6% of the cited | 41.4% of turns, 63.4% of the cited | 51.6% of turns, 74.2% of the cited |
+| Sentence model vector | 16.9% of turns, 30.6% of the cited | 27.3% of turns, 45.9% of the cited | 37.2% of turns, 58.0% of the cited | 48.3% of turns, 70.5% of the cited |
+| Word hashing vector | 18.1% of turns, 32.5% of the cited | 27.8% of turns, 46.0% of the cited | 38.2% of turns, 58.7% of the cited | 48.6% of turns, 70.0% of the cited |
 
-Is the difference established?
+The hand-written score is measured at the same number of turns in each conversation left out. Where that number falls among turns it scores the same, it needs an order among them, and two are tried. First a random order, which is the least it could do. Cited turns passed, in points, the classifier against it:
 
-| Classifier | 20% of turns | 30% of turns | 40% of turns | 50% of turns |
+| Classifier | Asked for 20% | Asked for 30% | Asked for 40% | Asked for 50% |
 | --- | --- | --- | --- | --- |
-| Sentence model vector and length | ahead | ahead | ahead | ahead |
-| Length only | ahead | ahead | borderline | borderline |
-| Sentence model vector | borderline | ahead | borderline | borderline |
-| Word hashing vector | ahead | ahead | ahead | no |
+| Sentence model vector and length | +5.1 (+3.5 to +6.7), ahead | +7.4 (+5.5 to +9.2), ahead | +7.2 (+4.3 to +10.2), ahead | +6.0 (+2.3 to +9.7), ahead |
+| Length only | +2.8 (+0.6 to +5.0), ahead | +4.1 (+1.2 to +7.0), ahead | +3.5 (-0.0 to +7.1), borderline | +2.8 (-0.0 to +5.6), borderline |
+| Sentence model vector | +1.8 (+0.0 to +3.6), borderline | +3.7 (+1.9 to +5.4), ahead | +3.4 (+0.4 to +6.5), borderline | +2.4 (-0.3 to +5.2), borderline |
+| Word hashing vector | +1.8 (+0.5 to +3.0), ahead | +3.3 (+1.8 to +4.8), ahead | +3.0 (+1.2 to +4.8), ahead | +1.4 (-0.7 to +3.5), no |
 
-For scale, the candidate passes 30.6%, 45.9%, 58.0%, 70.5% of the cited turns at those shares, against 81.1% for the app's gate at the share it passes today.
+Then the longer turn first, by the number of words. That needs no fitting either:
+
+| Classifier | Asked for 20% | Asked for 30% | Asked for 40% | Asked for 50% |
+| --- | --- | --- | --- | --- |
+| Sentence model vector and length | +0.5 (-0.7 to +1.8), no | +0.1 (-1.0 to +1.2), no | -0.3 (-2.0 to +1.4), no | +0.7 (-1.5 to +2.9), no |
+| Length only | -2.1 (-4.0 to -0.2), borderline | -3.3 (-5.2 to -1.4), behind | -3.8 (-5.6 to -2.0), behind | -2.7 (-4.9 to -0.4), borderline |
+| Sentence model vector | -2.1 (-4.6 to +0.5), borderline | -2.9 (-4.6 to -1.2), behind | -4.2 (-6.6 to -1.8), behind | -3.5 (-5.2 to -1.7), behind |
+| Word hashing vector | -2.0 (-3.4 to -0.6), behind | -3.7 (-5.2 to -2.2), behind | -5.0 (-6.9 to -3.0), behind | -4.4 (-6.2 to -2.6), behind |
 
 ## Checks
 
@@ -116,6 +123,6 @@ The regularisation was fixed before the first run. These were run afterwards, on
 - **It is not shown to rank better than the length of a turn alone, or worse.** Against a classifier that is given only the number of words, it is -0.010 (-0.027 to +0.007, not established). The length alone gets 0.760, and against it the hand-written score is -0.037 (-0.061 to -0.013, established). The vector does carry something the length does not: with the length added, it is +0.031 (+0.021 to +0.041, established) against the length alone. Length says this much here because cited turns are longer: 34 words on average against 20.
 - **At the cost of the app's gate, it is not shown to let more of the cited turns through, or fewer.** The gate passes 58.8% of all turns and 81.1% of the cited ones. With its threshold set to pass the same share on the conversations it was fitted on, the classifier passes 57.2% of the turns of a conversation it has not seen and 77.9% of the cited ones: -3.2 (-9.9 to +3.5, not established) points.
 - **The best at ranking is another one: sentence model vector and length.** Its area under the curve is 0.791: +0.067 (+0.051 to +0.084, established) against the hand-written score and +0.031 (+0.021 to +0.041, established) against the length alone. As a gate at the app's cost it passes 82.7% of the cited turns, which against the app's gate is +1.6 (-3.1 to +6.3, not established) points.
-- **Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can, at some shares and not at others.** This comparison was added after the first results. The hand-written score has 8 values, so as a gate it can pass 0.6%, 5.2%, 11.1%, 58.8%, 59.6%, 59.8%, 98.0%, 100.0% of turns and nothing in between; the widest gap is from 11.1% to 58.8%. To compare elsewhere, it is given a random order among the turns it scores the same. In points of the cited turns passed, the candidate against it is +1.8 (+0.0 to +3.6, borderline) at 20%, +3.7 (+1.9 to +5.4, established) at 30%, +3.4 (+0.4 to +6.5, borderline) at 40%, +2.4 (-0.3 to +5.2, borderline) at 50%. Sentence model vector and length is +5.1 (+3.5 to +6.7, established) at 20%, +7.4 (+5.5 to +9.2, established) at 30%, +7.2 (+4.3 to +10.2, established) at 40%, +6.0 (+2.3 to +9.7, established) at 50%.
-- **So at the share of turns the gate passes today, nothing here is a reason to replace it. To pass fewer, a learned score is the way.** At today's share none of the learned classifiers is shown to let more of the cited turns through. Below it, the hand-written score has no setting of its own until 11.1%, and a learned score lets more of the cited turns through than the hand-written one given a random order. Passing fewer turns also loses cited ones, whichever score decides. Whether that is wanted is a question about the app's daily quota, not about the classifier.
+- **Set to pass fewer turns, it does no better than the hand-written score once that score's ties are ordered by length, and worse at some shares.** This comparison was added after the first results, and its shares were picked then. The hand-written score has 8 values. Below the 58.8% of turns its gate passes, its next setting passes 11.1%, and every turn in between has the same score, so what order they are put in decides everything there. With a random order, the candidate against it, in points of the cited turns passed, is +1.8 (+0.0 to +3.6, borderline) at 20%, +3.7 (+1.9 to +5.4, established) at 30%, +3.4 (+0.4 to +6.5, borderline) at 40%, +2.4 (-0.3 to +5.2, borderline) at 50%. With the longer turn first, which needs no fitting, it is -2.1 (-4.6 to +0.5, borderline) at 20%, -2.9 (-4.6 to -1.2, established) at 30%, -4.2 (-6.6 to -1.8, established) at 40%, -3.5 (-5.2 to -1.7, established) at 50%. Sentence model vector and length: +5.1 (+3.5 to +6.7, established) at 20%, +7.4 (+5.5 to +9.2, established) at 30%, +7.2 (+4.3 to +10.2, established) at 40%, +6.0 (+2.3 to +9.7, established) at 50% with a random order, and +0.5 (-0.7 to +1.8, not established) at 20%, +0.1 (-1.0 to +1.2, not established) at 30%, -0.3 (-2.0 to +1.4, not established) at 40%, +0.7 (-1.5 to +2.9, not established) at 50% with the longer turn first.
+- **So nothing here is a reason to replace the app's gate.** At the share of turns it passes today, none of the learned classifiers is shown to let more of the cited turns through. To pass fewer, the hand-written score needs an order among the turns it scores the same, and the length of the turn gives one that no classifier here is shown to beat.
 - **What it does not show:** which gate is the better one for the app. The labels are another extractor's choices on another kind of text. The app's extractor keeps what a person says about themselves to a companion; the dataset's observations were written about both sides of a chat between two characters, and cite a large share of all turns. Whether the result carries over needs messages of the app's own kind, labelled by the app's own extractor, which needs a model provider. Until then the hand-written score stays in the app.

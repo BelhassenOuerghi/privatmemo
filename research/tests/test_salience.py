@@ -19,6 +19,7 @@ from salience.evaluate import (
     shuffle_within_conversations,
     threshold_at_the_gates_cost,
     threshold_for_share,
+    with_ties_ordered_by,
 )
 
 # ------------------------------------------------------------------------------------ the file
@@ -311,8 +312,31 @@ def test_the_measures_are_taken_conversation_by_conversation():
     # Against other labels, when asked.
     assert auroc(turns, scores, ~labels).tolist() == [0.0, 0.25]
     # A coarse score at the number of turns another gate passes in each conversation: three in a, one in b.
+    # That is not the number the app's own gate passes there, which the turns carry too.
+    from dataclasses import replace
+
+    other_gate = replace(turns, gate=np.array([True, False, False, False, True, True, True, True]))
     coarse = np.array([1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0])
-    assert recall_at_the_same_number(turns, coarse, passes) == pytest.approx([1.0, (1 * 1 / 2) / 2])
+    assert recall_at_the_same_number(other_gate, coarse, passes) == pytest.approx([1.0, (1 * 1 / 2) / 2])
+    # Nothing passed: nothing of the cited turns. Everything passed: all of them.
+    assert recall_at_the_same_number(other_gate, coarse, np.zeros(8, dtype=bool)).tolist() == [0.0, 0.0]
+    assert recall_at_the_same_number(other_gate, coarse, np.ones(8, dtype=bool)).tolist() == [1.0, 1.0]
+
+
+def test_ties_can_be_given_an_order_that_needs_no_fitting():
+    scores = np.array([0.45, 0.45, 0.85, 0.45, 0.1, 0.45])
+    words = np.array([5.0, 30.0, 2.0, 12.0, 90.0, 30.0])
+    ordered = with_ties_ordered_by(scores, words)
+    # The score decides first, whatever the length; among equal scores the longer turn is ahead.
+    assert np.argsort(-ordered, kind="stable").tolist() == [2, 1, 5, 3, 0, 4]
+    # The same score and the same length stay tied.
+    assert ordered[1] == ordered[5]
+    # With the cited turns among the long ones, this order finds them where a random one finds half.
+    labels = np.array([False, True, False, False, False, True])
+    assert expected_recall_of_the_top(labels, ordered, 3) == 1.0
+    assert expected_recall_of_the_top(labels, scores, 3) == pytest.approx(0.5)
+    # A conversation without a cited turn has no recall to speak of.
+    assert np.isnan(expected_recall_of_the_top(np.zeros(6, dtype=bool), scores, 3))
 
 
 def test_the_average_precision_puts_tied_scores_in_a_random_order():
