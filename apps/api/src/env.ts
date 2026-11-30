@@ -1,3 +1,4 @@
+import type { AiBinding } from './providers';
 import type { Quota } from './quota';
 
 /** Bindings and variables available to the Worker. Secrets are set with `wrangler secret put`. */
@@ -5,13 +6,17 @@ export interface Env {
   ASSETS: Fetcher;
   QUOTA: DurableObjectNamespace<Quota>;
 
-  /** Provider credentials (secrets). A provider is used only when its key and its model are both set. */
+  /** Workers AI, through the binding declared in `wrangler.jsonc`. It has no key. */
+  AI?: AiBinding;
+
+  /** Keys of the providers reached over HTTP (secrets). */
   GROQ_API_KEY?: string;
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_AI_TOKEN?: string;
   OPENROUTER_API_KEY?: string;
 
-  /** Model ids (plain variables). Kept in configuration because providers rename and retire models often. */
+  /**
+   * Model ids (plain variables). Kept in configuration because providers rename and retire models often.
+   * A provider is used only when it can be reached and its model id is set.
+   */
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
   OPENROUTER_MODEL?: string;

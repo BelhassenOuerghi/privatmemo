@@ -1,76 +1,128 @@
 import { type ChatMessage, readProviderChunk, sseData, type TokenUsage } from '@privatmemo/core';
 
+/** What is sent to a provider. Every provider here speaks the OpenAI chat-completions protocol. */
+export interface ChatRequest {
+  messages: readonly ChatMessage[];
+  stream: boolean;
+  max_tokens: number;
+  temperature: number;
+}
+
+/**
+ * The part of the Workers AI binding that is used here. Asked for the raw response, the binding answers
+ * like the providers reached over HTTP: a chat completion as JSON, or as server-sent events when it
+ * streams. Checked against the binding itself: a model it does not know comes back as status 400, and it
+ * throws when the request is aborted or when it is run without a connection to Cloudflare.
+ */
+export interface AiBinding {
+  run(
+    model: string,
+    inputs: ChatRequest,
+    options: { returnRawResponse: true; signal: AbortSignal },
+  ): Promise<Response>;
+}
+
 /** The subset of the environment that decides which providers are usable. */
 export interface ProviderEnv {
   GROQ_API_KEY?: string;
   GROQ_MODEL?: string;
-  CLOUDFLARE_ACCOUNT_ID?: string;
-  CLOUDFLARE_AI_TOKEN?: string;
+  /** Workers AI is reached through the Worker's own binding, so it has no key. */
+  AI?: AiBinding;
   WORKERS_AI_MODEL?: string;
   OPENROUTER_API_KEY?: string;
   OPENROUTER_MODEL?: string;
 }
 
-/** Every provider here speaks the OpenAI chat-completions protocol, so one client serves them all. */
+type Send = (request: ChatRequest, signal: AbortSignal) => Promise<Response>;
+
 export interface Provider {
   name: 'groq' | 'workers-ai' | 'openrouter';
   label: string;
-  url: string;
-  apiKey: string;
   model: string;
+  /** Sends one request and resolves with the provider's response, whatever its status. */
+  send: Send;
 }
 
 export interface ProviderStatus {
   name: Provider['name'];
   label: string;
-  /** `ready`: key and model set. `no-model`: key set but no model id. `off`: no key. */
+  /**
+   * `ready`: it can be reached and a model id is set. `no-model`: it can be reached, but no model id is
+   * set. `off`: it cannot be reached, because its key is missing or, for Workers AI, its binding.
+   */
   state: 'ready' | 'no-model' | 'off';
   model?: string;
 }
 
 const has = (value: string | undefined): value is string => typeof value === 'string' && value.trim() !== '';
 
+/** A provider reached over HTTPS with a key. */
+const overHttp =
+  (url: string, apiKey: string) =>
+  (model: string): Send =>
+  (request, signal) =>
+    fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${apiKey.trim()}` },
+      body: JSON.stringify({ model, ...request }),
+      signal,
+    });
+
+/** Workers AI through the Worker's binding: there is no key to send, and none to store. */
+const overBinding =
+  (ai: AiBinding) =>
+  (model: string): Send =>
+  (request, signal) =>
+    ai.run(model, request, { returnRawResponse: true, signal });
+
+interface Candidate {
+  name: Provider['name'];
+  label: string;
+  model: string | undefined;
+  /** How to reach it once a model is chosen, or null when it cannot be reached. */
+  connect: ((model: string) => Send) | null;
+}
+
 /** Providers in the order they are tried. The first one that starts writing a reply keeps it. */
-export function providerStatus(env: ProviderEnv): ProviderStatus[] {
-  const cloudflareKey = has(env.CLOUDFLARE_ACCOUNT_ID) && has(env.CLOUDFLARE_AI_TOKEN);
-  const rows: { name: Provider['name']; label: string; key: boolean; model?: string }[] = [
-    { name: 'groq', label: 'Groq', key: has(env.GROQ_API_KEY), model: env.GROQ_MODEL },
-    { name: 'workers-ai', label: 'Cloudflare Workers AI', key: cloudflareKey, model: env.WORKERS_AI_MODEL },
+function candidates(env: ProviderEnv): Candidate[] {
+  return [
+    {
+      name: 'groq',
+      label: 'Groq',
+      model: env.GROQ_MODEL,
+      connect: has(env.GROQ_API_KEY)
+        ? overHttp('https://api.groq.com/openai/v1/chat/completions', env.GROQ_API_KEY)
+        : null,
+    },
+    {
+      name: 'workers-ai',
+      label: 'Cloudflare Workers AI',
+      model: env.WORKERS_AI_MODEL,
+      connect: env.AI ? overBinding(env.AI) : null,
+    },
     {
       name: 'openrouter',
       label: 'OpenRouter',
-      key: has(env.OPENROUTER_API_KEY),
       model: env.OPENROUTER_MODEL,
+      connect: has(env.OPENROUTER_API_KEY)
+        ? overHttp('https://openrouter.ai/api/v1/chat/completions', env.OPENROUTER_API_KEY)
+        : null,
     },
   ];
-  return rows.map(({ name, label, key, model }) => {
-    if (!key) return { name, label, state: 'off' };
+}
+
+export function providerStatus(env: ProviderEnv): ProviderStatus[] {
+  return candidates(env).map(({ name, label, model, connect }) => {
+    if (!connect) return { name, label, state: 'off' };
     if (!has(model)) return { name, label, state: 'no-model' };
     return { name, label, state: 'ready', model: model.trim() };
   });
 }
 
 export function configuredProviders(env: ProviderEnv): Provider[] {
-  const account = (env.CLOUDFLARE_ACCOUNT_ID ?? '').trim();
-  const urls: Record<Provider['name'], string> = {
-    groq: 'https://api.groq.com/openai/v1/chat/completions',
-    'workers-ai': `https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`,
-    openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-  };
-  const keys: Record<Provider['name'], string | undefined> = {
-    groq: env.GROQ_API_KEY,
-    'workers-ai': env.CLOUDFLARE_AI_TOKEN,
-    openrouter: env.OPENROUTER_API_KEY,
-  };
-  return providerStatus(env)
-    .filter((status) => status.state === 'ready')
-    .map((status) => ({
-      name: status.name,
-      label: status.label,
-      url: urls[status.name],
-      apiKey: (keys[status.name] ?? '').trim(),
-      model: status.model ?? '',
-    }));
+  return candidates(env).flatMap(({ name, label, model, connect }) =>
+    connect && has(model) ? [{ name, label, model: model.trim(), send: connect(model.trim()) }] : [],
+  );
 }
 
 /**
@@ -124,28 +176,8 @@ function orTimeout<T>(promise: Promise<T>, ms: number): Promise<T | typeof TIMEO
   });
 }
 
-function request(provider: Provider, body: unknown, signal: AbortSignal): Promise<Response> {
-  return fetch(provider.url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${provider.apiKey}` },
-    body: JSON.stringify(body),
-    signal,
-  });
-}
-
-function payload(
-  provider: Provider,
-  messages: readonly ChatMessage[],
-  options: CallOptions,
-  stream: boolean,
-) {
-  return {
-    model: provider.model,
-    messages,
-    stream,
-    max_tokens: options.maxTokens,
-    temperature: options.temperature,
-  };
+function chatRequest(messages: readonly ChatMessage[], options: CallOptions, stream: boolean): ChatRequest {
+  return { messages, stream, max_tokens: options.maxTokens, temperature: options.temperature };
 }
 
 export interface OpenedStream {
@@ -180,11 +212,11 @@ async function openOne(
   let response: Response | typeof TIMEOUT;
   try {
     response = await orTimeout(
-      request(provider, payload(provider, messages, options, true), controller.signal),
+      provider.send(chatRequest(messages, options, true), controller.signal),
       connectTimeoutMs,
     );
   } catch {
-    throw fail(0, 'network error');
+    throw fail(0, 'request failed');
   }
   if (response === TIMEOUT) throw fail(0, 'no response in time');
   if (!response.ok) {
@@ -284,11 +316,7 @@ export async function completeOnce(
     try {
       // One deadline for the whole call, headers and body together.
       const read = async () => {
-        const response = await request(
-          provider,
-          payload(provider, messages, options, false),
-          controller.signal,
-        );
+        const response = await provider.send(chatRequest(messages, options, false), controller.signal);
         if (!response.ok) {
           void response.body?.cancel().catch(() => {});
           return { status: response.status };
@@ -302,7 +330,7 @@ export async function completeOnce(
         return { result: { text: outcome.text, provider }, failures };
       else fail(outcome.status, outcome.status >= 400 ? 'refused' : 'no text in answer');
     } catch {
-      fail(0, 'network error');
+      fail(0, 'request failed');
     }
   }
   return { result: null, failures };

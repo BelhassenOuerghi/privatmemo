@@ -2,7 +2,7 @@ import { useApp } from '../state';
 
 const STATE_LABEL = {
   ready: 'Ready',
-  'no-model': 'Key set, no model chosen',
+  'no-model': 'Connected, no model chosen',
   off: 'Not configured',
 } as const;
 

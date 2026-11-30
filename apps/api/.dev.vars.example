@@ -5,9 +5,8 @@
 # GROQ_API_KEY=
 # GROQ_MODEL=
 
-# Cloudflare Workers AI through its OpenAI-compatible REST endpoint.
-# CLOUDFLARE_ACCOUNT_ID=
-# CLOUDFLARE_AI_TOKEN=
+# Cloudflare Workers AI has no key: the Worker reaches it through a binding. To use it in local
+# development, sign in with `wrangler login` and start the API with `pnpm --filter @privatmemo/api run dev:ai`.
 
 # OpenRouter (https://openrouter.ai). The default model id "openrouter/free" picks a free model.
 # OPENROUTER_API_KEY=

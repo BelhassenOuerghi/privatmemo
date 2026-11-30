@@ -18,9 +18,18 @@ It is stateless with respect to users. It never stores a message, a memory or an
 
 Providers are tried in a fixed order: Groq, Cloudflare Workers AI, OpenRouter. The first one that starts writing a reply keeps it. A provider is skipped when it is rate limited, down, slow to connect, or answers without producing any reply text. Falling back is only possible until the first piece of text: after that the reply is committed to that provider, and if it then goes quiet or breaks off the visitor gets what arrived, marked as cut off.
 
-A provider is used only when its secret key **and** its model id are both configured. Model ids live in `wrangler.jsonc`, not in code, because providers rename and retire models often.
+A provider is used only when it can be reached **and** its model id is configured. Model ids live in `wrangler.jsonc`, not in code, because providers rename and retire models often.
 
-When no provider is ready, `/api/chat` answers `503 {"error":"no_model"}` and the browser writes a scripted reply itself, so the app keeps working with no keys at all.
+- **Groq and OpenRouter** are reached over HTTPS with a secret key.
+- **Workers AI** is reached through the Worker's own [binding](https://developers.cloudflare.com/workers-ai/configuration/bindings/), so it has no key to create or store. On a deployed Worker it is ready as soon as `WORKERS_AI_MODEL` is set, and leaving that empty turns it off.
+
+When no provider is ready, `/api/chat` answers `503 {"error":"no_model"}`, and when every ready provider fails it answers `503 {"error":"providers_unavailable"}`. Either way the browser writes a scripted reply itself and says so, so the app keeps working with no model at all.
+
+## The free allowance of Workers AI
+
+Cloudflare's free plan includes [10,000 neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/) and offers no paid use beyond that, so Workers AI cannot cost anything on it. How many replies that is depends on the model: the pricing page lists what each one costs per token.
+
+A refusal from Workers AI is handled like any other provider failure: the next provider is tried, and if none answers the reply is scripted. What Workers AI answers once the day's allowance is used up has not been observed here, because it has not been used up yet.
 
 ## Quota
 
@@ -43,15 +52,19 @@ Errors are logged with the path and the error message, and provider failures wit
 ## Local development
 
 ```bash
-cp .dev.vars.example .dev.vars   # optional: add provider keys
-pnpm --filter @privatmemo/api dev
+cp .dev.vars.example .dev.vars              # optional: add provider keys
+pnpm --filter @privatmemo/api dev           # needs no Cloudflare account; Workers AI is off
 curl http://localhost:8787/api/health
 ```
+
+Workers AI has no local version. To develop against the real one, sign in with `wrangler login` and start the API with `pnpm --filter @privatmemo/api run dev:ai` instead. Its replies then count against the account's daily allowance.
 
 ## Deploying
 
 ```bash
 pnpm build                                   # builds the web app into apps/web/dist
 pnpm --filter @privatmemo/api run deploy     # publishes the Worker with those assets
-wrangler secret put GROQ_API_KEY             # once per secret
+wrangler secret put GROQ_API_KEY             # optional: a provider with a key, once per secret
 ```
+
+Workers AI needs nothing after the deploy: the binding is part of the Worker's configuration.

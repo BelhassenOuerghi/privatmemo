@@ -147,6 +147,29 @@ describe('GET /api/health', () => {
     expect(text).not.toContain('gk');
   });
 
+  it('counts Workers AI as ready when the Worker has its binding and a model id, with no key at all', async () => {
+    const binding = { run: async () => new Response(null, { status: 500 }) };
+    const ready = setup({ AI: binding, WORKERS_AI_MODEL: '@cf/some/model' });
+    const body = (await (await ready.call('/api/health')).json()) as {
+      modelAvailable: boolean;
+      providers: { name: string; state: string; model?: string }[];
+    };
+    expect(body.modelAvailable).toBe(true);
+    expect(body.providers[1]).toEqual({
+      name: 'workers-ai',
+      label: 'Cloudflare Workers AI',
+      state: 'ready',
+      model: '@cf/some/model',
+    });
+
+    // With the model id left empty it is switched off, binding or not.
+    const off = setup({ AI: binding, WORKERS_AI_MODEL: '' });
+    expect(
+      ((await (await off.call('/api/health')).json()) as { modelAvailable: boolean }).modelAvailable,
+    ).toBe(false);
+    expect(await (await off.post('/api/chat', CHAT)).json()).toEqual({ error: 'no_model' });
+  });
+
   it('does not consume quota', async () => {
     const { call, storage } = setup();
     await call('/api/health');
@@ -196,6 +219,35 @@ describe('POST /api/chat', () => {
       { type: 'delta', text: 'lo' },
       { type: 'done', usage: { promptTokens: 7, completionTokens: 2 } },
     ]);
+    expect(storage.map.get('total')).toBe(1);
+  });
+
+  it('answers through the Workers AI binding, without a key and without a request of its own', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const named = (text: string) =>
+      JSON.stringify({ model: '@cf/some/model-as-served', choices: [{ delta: { content: text } }] });
+    const run = vi.fn(async () =>
+      upstream([
+        named('Hi'),
+        JSON.stringify({ usage: { prompt_tokens: 5, completion_tokens: 1 } }),
+        '[DONE]',
+      ]),
+    );
+    const { post, storage } = setup({ AI: { run }, WORKERS_AI_MODEL: '@cf/some/model' });
+
+    expect(await events(await post('/api/chat', CHAT))).toEqual([
+      {
+        type: 'meta',
+        provider: 'workers-ai',
+        providerLabel: 'Cloudflare Workers AI',
+        model: '@cf/some/model-as-served',
+      },
+      { type: 'delta', text: 'Hi' },
+      { type: 'done', usage: { promptTokens: 5, completionTokens: 1 } },
+    ]);
+    expect(run).toHaveBeenCalledOnce();
+    expect(fetchMock).not.toHaveBeenCalled();
     expect(storage.map.get('total')).toBe(1);
   });
 
