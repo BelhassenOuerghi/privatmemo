@@ -13,20 +13,22 @@ PrivatMemo is a chat app with persistent companions: a mentor, a language partne
 
 It is free, open source and non-commercial, and it is designed to run entirely on free tiers.
 
+**Try it:** [privatmemo.ouerghibelhassen.workers.dev](https://privatmemo.ouerghibelhassen.workers.dev). No model provider is connected yet, so for now the companions answer with scripted replies and say so. Each message is still sent to the PrivatMemo server, which has no model to pass it to and stores nothing. Memories are saved by rules in your browser, and the sentence model that finds them by meaning loads from the site.
+
 ## Status
 
-This file only claims what is merged.
+This file only claims what is merged and, for the live site, what was checked there.
 
 | Stage             | What it delivers                                                                                                       | Status                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built, not yet deployed                                                                                                                                                                                                                                                                                                                                                         |
+| 1. Live demo      | Memory engine with recall by meaning on the device, edge API with provider fallback, web app with the Memory Inspector | Built and [deployed](https://privatmemo.ouerghibelhassen.workers.dev). No model provider is connected yet, so replies are scripted                                                                                                                                                                                                                                              |
 | 2. Benchmark      | Reproducible comparison against simpler memory approaches                                                              | Retrieval over raw turns and over the dataset's extracted statements: built, with [results](apps/web/benchmark/RESULTS.md). The app's own extracted memories and answer accuracy: planned ([#9](../../issues/9)), they need a model provider                                                                                                                                    |
 | 3. Trained models | A recall ranker and a "worth remembering" classifier, run in the browser                                               | Both are trained and evaluated on the benchmark's data, with results for the [ranker](research/ranker/RESULTS.md) and the [classifier](research/salience/RESULTS.md). Neither is in the app: the ranker is fitted on another kind of text ([#28](../../issues/28)), and the classifier is not shown to be a better gate at the cost of the app's gate ([#32](../../issues/32)). |
 | 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                                                                                                                                                                                                                |
 
-One thing is still open inside Stage 1: **deployment** ([#7](../../issues/7)). The deploy workflow is in place and waits for Cloudflare credentials. There is no public URL yet.
+The live site at [privatmemo.ouerghibelhassen.workers.dev](https://privatmemo.ouerghibelhassen.workers.dev) runs on Cloudflare's free plan. It is the build of `main` that was last deployed by hand, so it can be behind `main`: deploying on every merge waits for two repository secrets ([#7](../../issues/7)). The other thing still open inside Stage 1 is a model. No provider is connected, so replies are scripted on the device, and no reply written by a model has been checked on the live site yet.
 
-What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback.
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback. On the live site, these were checked once, after the first deploy, with a browser driven by a script: sign-up, a first message and the memory saved from it, the sentence model loading from the site, the daily quota, the security headers, and that no request goes to another origin. A recall by meaning was not among them, and nothing rechecks the live site after a later deploy.
 
 ## How it works
 
@@ -139,8 +141,8 @@ pnpm e2e            # browser tests against the built app (see e2e/README.md)
 
 The whole app is one Cloudflare Worker on the free plan.
 
-1. Choose a provider and set its model id in `apps/api/wrangler.jsonc`. A provider is only used when both its key and its model id are set, and `GROQ_MODEL` is empty by default.
-2. Deploy, then store the key as a secret:
+1. Optionally, choose a provider and set its model id in `apps/api/wrangler.jsonc`. A provider is only used when both its key and its model id are set, and `GROQ_MODEL` is empty by default. Without a provider the app works and replies are scripted, as on the public site today.
+2. Deploy, then store the provider's key as a secret if there is one:
 
 ```bash
 pnpm fetch-model
