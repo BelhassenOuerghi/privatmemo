@@ -113,6 +113,7 @@ describe('Landing', () => {
   it('states the offer and labels planned work as planned', () => {
     expect(html).toContain('A companion that actually remembers you.');
     expect(html).toContain('Planned');
+    expect(html).toContain('In part');
     expect(html).toContain('Available');
   });
 
@@ -165,10 +166,21 @@ describe('App', () => {
     expect(html).toContain('Scripted reply (no model)');
   });
 
-  it('explains what leaves the browser and shows no benchmark numbers', () => {
+  it('explains what leaves the browser, and links to the measured results without repeating a figure', () => {
     const html = render('/app/about');
     expect(html).toContain('What leaves this browser');
-    expect(html).toContain('none have been measured yet');
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/apps/web/benchmark/RESULTS.md"',
+    );
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/ranker/RESULTS.md"',
+    );
+    // The benchmark is measured in part, and the page says which part is missing.
+    expect(html).toContain('In part');
+    expect(html).toContain('nothing has been measured yet on the memories it extracts');
+    // Figures live in the report. A percentage here would go stale with the next run.
+    const roadmap = html.slice(html.indexOf('Roadmap'));
+    expect(roadmap).not.toMatch(/\d(\.\d)?\s?%/);
   });
 });
 

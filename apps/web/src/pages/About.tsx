@@ -1,31 +1,39 @@
-import { Credit, REPOSITORY_URL } from '../components/Brand';
+import { BENCHMARK_RESULTS_URL, Credit, RANKER_RESULTS_URL, REPOSITORY_URL } from '../components/Brand';
 import { describeRecall } from '../embedding/describe';
 import { useApp } from '../state';
 
-const STAGES: { name: string; delivers: string; done: boolean }[] = [
+type Status = 'Built' | 'In part' | 'Planned';
+
+const TAG: Record<Status, string> = {
+  Built: 'status-tag done',
+  'In part': 'status-tag part',
+  Planned: 'status-tag',
+};
+
+const STAGES: { name: string; delivers: string; status: Status }[] = [
   {
     name: '1. Live demo',
     delivers:
       'The memory engine, the edge API with provider fallback, and this app with the Memory Inspector.',
-    done: true,
+    status: 'Built',
   },
   {
     name: '2. Benchmark',
     delivers:
-      'A reproducible comparison against simpler memory approaches, reported whichever way it comes out.',
-    done: false,
+      'A reproducible comparison against simpler memory approaches, reported whichever way it comes out. Finding the right turns of a long conversation is measured. The memories this app extracts, and the answers they lead to, are not yet.',
+    status: 'In part',
   },
   {
     name: '3. Trained models',
     delivers:
-      'A classifier for what is worth remembering and a ranker for what to recall, both run in the browser.',
-    done: false,
+      'A classifier for what is worth remembering and a ranker for what to recall, both run in the browser. A ranker has been learned and tested on conversations it had not seen. It is not in this app, and the classifier is planned.',
+    status: 'In part',
   },
   {
     name: '4. Extras',
     delivers:
       'A map of your memories, consolidation, and a private mode where the model runs on your device.',
-    done: false,
+    status: 'Planned',
   },
 ];
 
@@ -97,15 +105,20 @@ export function About() {
               <span style={{ fontWeight: 500 }}>{stage.name}</span>
               <span>{stage.delivers}</span>
               <span>
-                <span className={`status-tag${stage.done ? ' done' : ''}`}>
-                  {stage.done ? 'Built' : 'Planned'}
-                </span>
+                <span className={TAG[stage.status]}>{stage.status}</span>
               </span>
             </div>
           ))}
         </div>
         <p className="muted" style={{ marginTop: 14, fontSize: 13 }}>
-          No benchmark numbers are shown anywhere in this app, because none have been measured yet.
+          What has been measured so far is how well the turns that hold an answer are found in long
+          conversations from a public dataset. There, matching words found more than the sentence model this
+          app uses. A ranker that combines the two, tested on conversations it had not seen, found more than
+          either when each turn carried the name of its speaker; without the name the gain was about half as
+          large, and borderline. The figures and their limits are in the{' '}
+          <a href={BENCHMARK_RESULTS_URL}>benchmark results</a> and the{' '}
+          <a href={RANKER_RESULTS_URL}>results of the learned ranker</a>. No figure is repeated in this app,
+          and nothing has been measured yet on the memories it extracts.
         </p>
       </div>
 

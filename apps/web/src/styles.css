@@ -238,6 +238,11 @@ button:disabled {
   color: var(--ok);
 }
 
+.status-tag.part {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
 .on-night .status-tag {
   border-color: var(--on-night-muted);
   color: var(--on-night);
@@ -246,6 +251,15 @@ button:disabled {
 .on-night .status-tag.done {
   border-color: #5fd36f;
   color: #5fd36f;
+}
+
+.on-night .status-tag.part {
+  border-color: var(--on-night-accent);
+  color: var(--on-night-accent);
+}
+
+.roadmap a {
+  color: var(--on-night-accent);
 }
 
 .meter {

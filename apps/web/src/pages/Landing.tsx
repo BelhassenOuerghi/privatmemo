@@ -1,8 +1,8 @@
-import { Credit, Logo, REPOSITORY_URL } from '../components/Brand';
+import { BENCHMARK_RESULTS_URL, Credit, Logo, RANKER_RESULTS_URL, REPOSITORY_URL } from '../components/Brand';
 
 /**
  * The page a visitor lands on. It only claims what the app does today;
- * anything on the roadmap carries a "Planned" tag.
+ * anything on the roadmap carries a "Planned" tag, or "In part" with what is still missing.
  */
 export function Landing({ onStart }: { onStart: () => void }) {
   return (
@@ -262,19 +262,23 @@ export function Landing({ onStart }: { onStart: () => void }) {
               </p>
             </div>
             <div>
-              <span className="status-tag">Planned</span>
+              <span className="status-tag part">In part</span>
               <h3>Measured, not claimed</h3>
               <p>
-                A benchmark that compares this memory with simpler approaches, over several seeds, reported
-                whichever way it comes out.
+                A benchmark compares ways of finding the right turn of a long conversation, and reports it as
+                it came out: matching words found more than the sentence model.{' '}
+                <a href={BENCHMARK_RESULTS_URL}>Read the results</a>. The memories the app extracts are not
+                measured yet.
               </p>
             </div>
             <div>
-              <span className="status-tag">Planned</span>
+              <span className="status-tag part">In part</span>
               <h3>Small models trained for the job</h3>
               <p>
-                A classifier that decides what is worth remembering and a ranker that picks what to recall,
-                both run in the browser.
+                A ranker that picks what to recall, learned on the benchmark and tested on conversations it
+                had not seen. With each turn's speaker named it found more than any single method; without,
+                the gain was smaller and borderline. <a href={RANKER_RESULTS_URL}>Read the results</a>. It is
+                not in the app yet, and a classifier for what is worth remembering is planned.
               </p>
             </div>
           </div>
