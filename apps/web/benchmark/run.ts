@@ -11,14 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { type Embedder, HashingEmbedder, tokenize } from '@privatmemo/core';
 import { loadLocalEncoder } from '../calibration/loadModel';
 import { SENTENCE_MODEL } from '../src/embedding/model';
-import {
-  CATEGORIES,
-  type Category,
-  type Conversation,
-  parseLocomo,
-  type Question,
-  type Turn,
-} from './locomo';
+import { CATEGORIES, type Category, type Conversation, parseLocomo, type Question } from './locomo';
 import {
   clusterBootstrap,
   clusterInterval,
@@ -27,6 +20,7 @@ import {
   pairedDifference,
   reciprocalRank,
 } from './metrics';
+import { MAIN, presented, VARIANTS, type Variant } from './presentation';
 import { bm25, dense, engineScore, hybrid, type Retriever, recentWindow } from './retrievers';
 
 /** The app itself puts at most four memories into a prompt, so 4 is the cut closest to how it is used. */
@@ -36,22 +30,6 @@ const CUTS = [1, APP_CUT, 10, 20, 50] as const;
 const HEADLINE_CUT = 10;
 const SEEDS = [1, 2, 3, 4, 5];
 const BASELINE = 'BM25';
-
-/**
- * How a turn is presented to a retrieval method. A question names a person, while the turn
- * that answers it is in the first person and does not, so who said a turn has to be part of
- * what is searched. The bare text is run as well, to show how much that matters for each method.
- */
-const VARIANTS = [
-  { key: 'speaker', label: 'With the speaker', render: (turn: Turn) => `${turn.speaker}: ${turn.text}` },
-  { key: 'text', label: 'Text only', render: (turn: Turn) => turn.text },
-] as const;
-type Variant = (typeof VARIANTS)[number]['key'];
-const MAIN: Variant = 'speaker';
-const presented = (conversation: Conversation, render: (turn: Turn) => string): Conversation => ({
-  ...conversation,
-  turns: conversation.turns.map((turn) => ({ ...turn, text: render(turn) })),
-});
 
 const manifest = JSON.parse(await readFile(new URL('./data.manifest.json', import.meta.url), 'utf8')) as {
   title: string;
