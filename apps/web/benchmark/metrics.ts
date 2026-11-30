@@ -17,6 +17,50 @@ export function outcomeAt(ranking: readonly string[], evidence: readonly string[
   return { any: found > 0, all: evidence.length > 0 && found === evidence.length };
 }
 
+/**
+ * The same question for units that each stand for some turns, as an extracted statement stands
+ * for the turns it was taken from: are the turns that hold the answer among those of the top k units?
+ */
+export function outcomeAtCovering(
+  ranking: readonly string[],
+  covers: ReadonlyMap<string, readonly string[]>,
+  evidence: readonly string[],
+  k: number,
+): Outcome {
+  const reached = new Set(ranking.slice(0, k).flatMap((id) => covers.get(id) ?? []));
+  const found = evidence.filter((id) => reached.has(id)).length;
+  return { any: found > 0, all: evidence.length > 0 && found === evidence.length };
+}
+
+/**
+ * The fewest units that between them stand for every turn of the evidence, or Infinity when some
+ * turn of the evidence is stood for by none. No ranking can answer the question with fewer.
+ */
+export function fewestToCover(
+  covers: ReadonlyMap<string, readonly string[]>,
+  evidence: readonly string[],
+): number {
+  if (evidence.length === 0) return Number.POSITIVE_INFINITY;
+  const wanted = new Set(evidence);
+  // What each unit contributes, as a set of positions in the evidence; units that add the same are one.
+  const contributions = new Set<number>();
+  for (const turns of covers.values()) {
+    let bits = 0;
+    for (const [position, id] of evidence.entries()) if (turns.includes(id)) bits |= 1 << position;
+    if (bits !== 0) contributions.add(bits);
+  }
+  const everything = (1 << wanted.size) - 1;
+  // Breadth first over what can be covered with one unit, with two, and so on.
+  let reached = new Set<number>([0]);
+  for (let count = 1; count <= evidence.length; count += 1) {
+    const next = new Set<number>();
+    for (const covered of reached) for (const bits of contributions) next.add(covered | bits);
+    if (next.has(everything)) return count;
+    reached = next;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 /** 1 over the position of the first turn that holds the answer; 0 if none is ranked. */
 export function reciprocalRank(ranking: readonly string[], evidence: readonly string[]): number {
   const wanted = new Set(evidence);

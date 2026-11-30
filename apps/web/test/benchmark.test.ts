@@ -9,13 +9,25 @@ import {
 import {
   clusterBootstrap,
   clusterInterval,
+  fewestToCover,
   outcomeAt,
+  outcomeAtCovering,
   pairedDifference,
   reciprocalRank,
   seeded,
   tQuantile,
 } from '../benchmark/metrics';
-import { bm25, bm25Scores, dense, engineScore, fuse, hybrid, recentWindow } from '../benchmark/retrievers';
+import {
+  bm25,
+  bm25Scores,
+  dense,
+  engineScore,
+  fuse,
+  hybrid,
+  recentWindow,
+  scoresAdded,
+  standardised,
+} from '../benchmark/retrievers';
 
 describe('reading the dataset', () => {
   it('reads a session date', () => {
@@ -147,6 +159,49 @@ describe('reading the dataset', () => {
     ).toEqual([]);
   });
 
+  it('reads the observations as statements, each with the turns it was taken from', () => {
+    const [conversation] = parseLocomo(raw).conversations;
+    expect(conversation?.statements).toEqual([
+      {
+        id: 'S1:1',
+        index: 0,
+        session: 1,
+        speaker: 'Ada',
+        text: 'Ada moved to Porto.',
+        time: Date.UTC(2024, 2, 1, 9),
+        turns: ['D1:1'],
+      },
+      {
+        id: 'S2:2',
+        index: 1,
+        session: 2,
+        speaker: 'Ben',
+        text: 'Ben adopted a grey cat.',
+        time: Date.UTC(2024, 2, 2, 9),
+        turns: ['D2:1'],
+      },
+      {
+        id: 'S2:3',
+        index: 2,
+        session: 2,
+        speaker: 'Ben',
+        text: 'Ben has a sofa.',
+        time: Date.UTC(2024, 2, 2, 9),
+        turns: ['D2:1'],
+      },
+      // A statement that cites a turn the conversation does not have is kept, and stands for nothing.
+      {
+        id: 'S2:4',
+        index: 3,
+        session: 2,
+        speaker: 'Ben',
+        text: 'Cites a turn that is not there.',
+        time: Date.UTC(2024, 2, 2, 9),
+        turns: [],
+      },
+    ]);
+  });
+
   it('refuses a file that is not a list of conversations', () => {
     expect(() => parseLocomo({})).toThrow('expected a list of conversations');
   });
@@ -155,6 +210,7 @@ describe('reading the dataset', () => {
 const conversation: Conversation = {
   id: 'c',
   questions: [],
+  statements: [],
   observed: [],
   turns: [
     'Ada: I moved to Porto last spring.',
@@ -247,6 +303,57 @@ describe('retrieval methods', () => {
     const find = await hybrid('test', '', bm25, dense('test', '', embedder)).prepare(conversation);
     expect((await find(ask('What cat did Ben adopt?')))[0]).toBe('D1:4');
   });
+
+  it('puts a score on a common footing: mean 0 and spread 1 over the turns', () => {
+    const z = standardised([1, 2, 3, 6]);
+    expect(z.reduce((sum, value) => sum + value, 0)).toBeCloseTo(0);
+    expect(Math.sqrt(z.reduce((sum, value) => sum + value ** 2, 0) / z.length)).toBeCloseTo(1);
+    // The order and the relative gaps are kept.
+    expect((z[3] as number) - (z[2] as number)).toBeCloseTo(3 * ((z[1] as number) - (z[0] as number)));
+    // A score that says the same of every turn says nothing, and does not divide by zero.
+    expect(standardised([4, 4, 4])).toEqual([0, 0, 0]);
+    expect(standardised([])).toEqual([]);
+  });
+
+  it('adds the standardised scores of word matching and of an embedder, with equal weights', async () => {
+    const turns = ['alpha beta', 'gamma delta', 'alpha gamma', 'epsilon'];
+    const made: Conversation = {
+      id: 'm',
+      questions: [],
+      statements: [],
+      observed: [],
+      turns: turns.map((text, index) => ({ id: `T${index}`, index, session: 1, speaker: '', text, time: 0 })),
+    };
+    // An embedder that only knows how far a text is along one axis: the question is nearest to the last turn.
+    const position: Record<string, number[]> = {
+      'alpha beta': [1, 0],
+      'gamma delta': [0.8, 0.6],
+      'alpha gamma': [0.6, 0.8],
+      epsilon: [0, 1],
+      'alpha?': [0, 1],
+    };
+    const along = {
+      embed: async (texts: readonly string[]) => texts.map((text) => position[text] ?? [0, 0]),
+    };
+    const find = await scoresAdded('test', '', along).prepare(made);
+    const ranking = await find({ id: 'q', conversation: 'm', text: 'alpha?', category: 4, evidence: [] });
+
+    // By hand: the word "alpha" is in turns 0 and 2; the embedder prefers turn 3, then 2, 1, 0.
+    const words = standardised(
+      bm25Scores(
+        turns.map((text) => text.split(' ')),
+        ['alpha'],
+      ),
+    );
+    const meaning = standardised([0, 0.6, 0.8, 1]);
+    const sums = words.map((value, index) => value + (meaning[index] as number));
+    const expected = [0, 1, 2, 3]
+      .sort((a, b) => (sums[b] as number) - (sums[a] as number))
+      .map((index) => `T${index}`);
+    expect(ranking).toEqual(expected);
+    // Turn 2 has the word and is near in meaning, so it leads; neither method alone puts turn 0 or turn 3 second.
+    expect(ranking[0]).toBe('T2');
+  });
 });
 
 describe('metrics', () => {
@@ -257,6 +364,43 @@ describe('metrics', () => {
     expect(outcomeAt(ranking, ['b', 'd'], 4)).toEqual({ any: true, all: true });
     expect(outcomeAt(ranking, ['d'], 2)).toEqual({ any: false, all: false });
     expect(outcomeAt(ranking, [], 2)).toEqual({ any: false, all: false });
+  });
+
+  it('asks the same of units that stand for turns: are the answering turns behind the top units?', () => {
+    const covers = new Map([
+      ['s1', ['a']],
+      ['s2', ['b', 'c']],
+      ['s3', []],
+      ['s4', ['d']],
+    ]);
+    const ranking = ['s3', 's2', 's1', 's4'];
+    // The first unit stands for nothing; the second for two turns at once.
+    expect(outcomeAtCovering(ranking, covers, ['b'], 1)).toEqual({ any: false, all: false });
+    expect(outcomeAtCovering(ranking, covers, ['b', 'c'], 2)).toEqual({ any: true, all: true });
+    expect(outcomeAtCovering(ranking, covers, ['a', 'b'], 2)).toEqual({ any: true, all: false });
+    expect(outcomeAtCovering(ranking, covers, ['a', 'b'], 3)).toEqual({ any: true, all: true });
+    // A turn no unit stands for can never be reached, and a unit the map does not know stands for nothing.
+    expect(outcomeAtCovering(ranking, covers, ['z'], 4)).toEqual({ any: false, all: false });
+    expect(outcomeAtCovering(['unknown'], covers, ['a'], 1)).toEqual({ any: false, all: false });
+    expect(outcomeAtCovering(ranking, covers, [], 4)).toEqual({ any: false, all: false });
+  });
+
+  it('finds the fewest units that between them stand for all the answering turns', () => {
+    const covers = new Map([
+      ['s1', ['a']],
+      ['s2', ['b', 'c']],
+      ['s3', ['a', 'b']],
+      ['s4', ['c']],
+      ['s5', []],
+    ]);
+    expect(fewestToCover(covers, ['a'])).toBe(1);
+    expect(fewestToCover(covers, ['b', 'c'])).toBe(1);
+    // No single unit has all three; s1 with s2 does, and so does s3 with s4.
+    expect(fewestToCover(covers, ['a', 'b', 'c'])).toBe(2);
+    // One turn of the evidence that nothing stands for is enough to make it unreachable.
+    expect(fewestToCover(covers, ['a', 'z'])).toBe(Number.POSITIVE_INFINITY);
+    expect(fewestToCover(covers, [])).toBe(Number.POSITIVE_INFINITY);
+    expect(fewestToCover(new Map(), ['a'])).toBe(Number.POSITIVE_INFINITY);
   });
 
   it('gives the reciprocal rank of the first turn that holds the answer', () => {
