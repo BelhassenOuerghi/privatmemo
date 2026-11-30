@@ -88,6 +88,17 @@ describe('reading the dataset', () => {
         },
         { question: 'Has evidence that cannot be read', answer: 'x', evidence: ['D1:1', 'D'], category: 4 },
       ],
+      // Statements about each speaker, by session, each with the turn or turns it was taken from.
+      observation: {
+        session_1_observation: { Ada: [['Ada moved to Porto.', 'D1:1']], Ben: [] },
+        session_2_observation: {
+          Ben: [
+            ['Ben adopted a grey cat.', ['D2:1']],
+            ['Ben has a sofa.', 'D2:1'],
+            ['Cites a turn that is not there.', 'D7:7'],
+          ],
+        },
+      },
     },
   ];
 
@@ -124,6 +135,18 @@ describe('reading the dataset', () => {
     expect(excluded).toEqual({ noEvidence: 1, unknownEvidence: 1, malformedEvidence: 1 });
   });
 
+  it('notes which turns the observations of the dataset cite, in the order of the conversation', () => {
+    const { conversations } = parseLocomo(raw);
+    // The question in D1:2 is cited by nothing; the turn that is not there is ignored.
+    expect(conversations[0]?.observed).toEqual(['D1:1', 'D2:1']);
+    expect(parseLocomo([{ sample_id: 'bare', conversation: {} }]).conversations[0]?.observed).toEqual([]);
+    expect(
+      parseLocomo([
+        { sample_id: 'odd', conversation: {}, observation: { session_1_observation: null, x: 3 } },
+      ]).conversations[0]?.observed,
+    ).toEqual([]);
+  });
+
   it('refuses a file that is not a list of conversations', () => {
     expect(() => parseLocomo({})).toThrow('expected a list of conversations');
   });
@@ -132,6 +155,7 @@ describe('reading the dataset', () => {
 const conversation: Conversation = {
   id: 'c',
   questions: [],
+  observed: [],
   turns: [
     'Ada: I moved to Porto last spring.',
     'Ben: How do you like the weather there?',
