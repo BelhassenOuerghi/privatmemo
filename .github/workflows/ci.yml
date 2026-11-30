@@ -180,3 +180,60 @@ jobs:
       # means the committed results can never drift from what those three produce.
       - name: Run the benchmark and check that the committed results are up to date
         run: pnpm benchmark && git diff --exit-code -- apps/web/benchmark/RESULTS.md
+
+  research:
+    name: Research
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore the embedding model
+        uses: actions/cache@v6
+        with:
+          path: apps/web/public/models
+          key: embedding-model-${{ hashFiles('apps/web/model.manifest.json') }}
+
+      - name: Fetch the embedding model
+        run: pnpm fetch-model
+
+      - name: Restore the benchmark data
+        uses: actions/cache@v6
+        with:
+          path: apps/web/benchmark/data
+          key: benchmark-data-${{ hashFiles('apps/web/benchmark/data.manifest.json') }}
+
+      - name: Fetch the benchmark data
+        run: pnpm fetch-benchmark-data
+
+      # The ranker is trained on the scores the benchmark computes, exported by the same code and model,
+      # once for each of the two ways the benchmark presents a turn.
+      - name: Export the features
+        run: pnpm benchmark:features
+
+      # This action publishes exact versions only, with no moving major tag.
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: research/uv.lock
+
+      - name: Install the Python dependencies
+        run: uv sync --project research --locked
+
+      # Lint, the tests (three of them run on the real features), and a recomputation of the committed
+      # results: the numbers must agree within a stated tolerance, and the report and the weights file
+      # must be exactly what the committed numbers give.
+      - name: Lint, test and recompute the results
+        run: pnpm research:check
