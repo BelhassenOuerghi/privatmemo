@@ -10,6 +10,11 @@ const PORT = 8799;
  * No model provider is configured here, so replies are the scripted ones unless a test puts a
  * stand-in model in front of the page. Everything else is real: storage, the memory engine,
  * the sentence model, the Content-Security-Policy.
+ *
+ * The deployed Worker reaches Workers AI through a binding, which has no local version. `--local`
+ * keeps the server from connecting to Cloudflare, so the tests need no account. The three model ids
+ * are emptied on the command line, which wins over `apps/api/.dev.vars`: no provider is used here,
+ * whatever keys a developer keeps in that file, so the tests never depend on a model's answer.
  */
 export default defineConfig({
   testDir: './tests',
@@ -25,7 +30,7 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
-    command: `pnpm --filter @privatmemo/api exec wrangler dev --port ${PORT}`,
+    command: `pnpm --filter @privatmemo/api exec wrangler dev --local --var GROQ_MODEL: --var WORKERS_AI_MODEL: --var OPENROUTER_MODEL: --port ${PORT}`,
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,
     timeout: 90_000,

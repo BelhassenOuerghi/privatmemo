@@ -18,11 +18,21 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
 
+  // Workers AI, called by the Worker itself: there is no key to create or store. Every plan includes
+  // 10,000 neurons a day. On the Workers Free plan there is no paid use beyond that, so it cannot cost
+  // anything there. On the Workers Paid plan, use beyond the allowance is billed
+  // (https://developers.cloudflare.com/workers-ai/platform/pricing/).
+  // It has no local version. `wrangler dev` reaches the real service and needs `wrangler login`;
+  // `wrangler dev --local` leaves it unreachable, and the app then writes scripted replies.
+  "ai": { "binding": "AI", "remote": true },
+
   "vars": {
     // Model ids are configuration, not code: providers rename and retire them often.
-    // A provider is used only when its secret key AND its model id are both set.
+    // A provider is used only when there is a way to reach it AND its model id is set: a secret key
+    // for Groq and OpenRouter, the binding above for Workers AI.
     // Groq: pick an id from https://console.groq.com/docs/models and put it here.
     "GROQ_MODEL": "",
+    // Leave this one empty to turn Workers AI off.
     "WORKERS_AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "OPENROUTER_MODEL": "openrouter/free",
 
@@ -31,8 +41,7 @@
     "DAILY_LIMIT_TOTAL": "3000"
   }
 
-  // Secrets (set with `wrangler secret put NAME`, never committed):
+  // Secrets (set with `wrangler secret put NAME`, never committed). Both are optional:
   //   GROQ_API_KEY
-  //   CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_AI_TOKEN
   //   OPENROUTER_API_KEY
 }

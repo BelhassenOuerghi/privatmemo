@@ -11,7 +11,7 @@ function summary(message: StoredMessage): string {
   const { trace } = inspection;
   const tokens =
     trace.provider === 'scripted'
-      ? 'no model call'
+      ? 'no model reply'
       : `${trace.promptTokens} / ${trace.completionTokens} tokens`;
   const cutOff = trace.truncated ? ' · reply cut off' : '';
   return `${tokens} · ${(trace.latencyMs / 1000).toFixed(2)} s · ${trace.providerLabel}${cutOff}`;

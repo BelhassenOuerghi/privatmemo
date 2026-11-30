@@ -30,7 +30,7 @@ Replies are written by one of these, tried in this order: Groq, Cloudflare Worke
 
 OpenRouter is a router. With the default setting it chooses one of its free models and forwards the prompt to the company that hosts that model, so the prompt reaches OpenRouter and a model host of its choosing. For every reply the Inspector shows which provider answered, and the model name that provider reported if it reported one.
 
-When no provider is configured, the server refuses the request and the reply is scripted in your browser. The Inspector then says that the prompt was sent to the PrivatMemo server but no model answered. When the server cannot be reached at all, it says that nothing was sent.
+When no model answers, the reply is scripted in your browser, and the Inspector says that the prompt was sent to the PrivatMemo server, which may have passed it on to a model provider, but that no model answered. Three things can lie behind that. If no provider is configured, the prompt went no further than the server. If the server refused the request itself, because the daily quota was used up or because it does not accept the request, the prompt went no further either. Otherwise the server passed it on before giving up: a provider that is busy, or too slow, has still received it. The Inspector does not yet say which of the three happened ([#39](../../issues/39)). When the server cannot be reached at all, it says that nothing was sent.
 
 ## What the server logs
 

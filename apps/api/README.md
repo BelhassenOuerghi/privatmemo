@@ -18,9 +18,63 @@ It is stateless with respect to users. It never stores a message, a memory or an
 
 Providers are tried in a fixed order: Groq, Cloudflare Workers AI, OpenRouter. The first one that starts writing a reply keeps it. A provider is skipped when it is rate limited, down, slow to connect, or answers without producing any reply text. Falling back is only possible until the first piece of text: after that the reply is committed to that provider, and if it then goes quiet or breaks off the visitor gets what arrived, marked as cut off.
 
-A provider is used only when its secret key **and** its model id are both configured. Model ids live in `wrangler.jsonc`, not in code, because providers rename and retire models often.
+A provider is used only when it is configured: there is a way to reach it **and** a model id. Model ids live in `wrangler.jsonc`, not in code, because providers rename and retire models often.
 
-When no provider is ready, `/api/chat` answers `503 {"error":"no_model"}` and the browser writes a scripted reply itself, so the app keeps working with no keys at all.
+- **Groq and OpenRouter** are reached over HTTPS with a secret key.
+- **Workers AI** is reached through the Worker's own [binding](https://developers.cloudflare.com/workers-ai/configuration/bindings/), so it has no key to create or store. On a deployed Worker it is used as soon as `WORKERS_AI_MODEL` is set, and leaving that empty turns it off.
+
+`/api/health` reports a provider as `ready` when it is configured. It does not call the model, so `ready` is not a promise that the provider answers.
+
+When no provider is ready, `/api/chat` answers `503 {"error":"no_model"}`, and when every ready provider fails it answers `503 {"error":"providers_unavailable"}`. Either way the browser writes a scripted reply itself and says so, so the app keeps working with no model at all.
+
+## The free allowance of Workers AI
+
+Every Cloudflare plan includes [10,000 neurons a day](https://developers.cloudflare.com/workers-ai/platform/pricing/). On the Workers Free plan there is no paid use beyond that, so Workers AI cannot cost anything there. On the Workers Paid plan, use beyond the allowance is billed.
+
+What the allowance buys was measured on the configured model, `@cf/meta/llama-3.3-70b-instruct-fp8-fast`, with the prompts this app builds. The binding reports the neurons of each request, and they matched the listed rates. Each reply was asked for twice:
+
+| Request                                                    | Prompt tokens | Reply tokens |       Neurons |
+| ---------------------------------------------------------- | ------------: | -----------: | ------------: |
+| Reply to the first message of a conversation               |           135 |    26 and 28 |   8.9 and 9.3 |
+| Reply later on, with four memories and eight earlier turns |           382 |    43 and 44 | 19.0 and 19.2 |
+| Extraction from a message, with nothing known yet          |           286 |           73 |          22.6 |
+| Extraction from a message, three memories known            |           297 |           34 |          14.9 |
+
+A message that is answered and then searched for memories cost between 32 and 42 neurons in these cases, which puts the allowance at roughly 240 to 310 such messages a day. That is a handful of requests, not a distribution. The replies here were short. The prompt asks for at most 120 words, and a reply at the 400-token limit would be about 82 neurons before its prompt is counted. A plain question is not searched for memories and costs only its reply.
+
+Either way the allowance runs out long before the request ceiling does, since `DAILY_LIMIT_TOTAL` is 3,000 requests a day.
+
+When the allowance is used up, Cloudflare [documents](https://developers.cloudflare.com/workers-ai/platform/errors/) a `429` with the code 3036. That has not been observed here. The Worker would treat it like any other refusal: the next provider is tried, and if none answers the reply is scripted. Its logs keep the status and not the code, so they cannot tell a used-up allowance from a busy model ([#40](../../../../issues/40)).
+
+## When a Workers AI model is busy
+
+A busy model holds a request in a queue. It can be asked to refuse at once instead, with [`rejectIfBusy`](https://developers.cloudflare.com/workers-ai/features/reject-if-busy/), and then answers `429`.
+
+The Worker asks for that only when a later provider is configured to take over, so that provider is tried while the visitor is still waiting. The last provider in line is left to queue the request, since nobody can answer in its place. With the default configuration Workers AI is the only provider, so the option is not sent.
+
+The rule goes by what is configured, not by what works. If the later provider then fails too, the busy model was refused for nothing and the reply is scripted.
+
+### What was measured
+
+All of it on one evening (30 November 2026), through the binding of a Worker running locally. The counts are small: they show what can happen, not how often a visitor will wait.
+
+On the configured model, with one prompt:
+
+- **Requests stall.** Allowed to wait, 2 of 14 took nine seconds or more before the response began, one of them more than 25. Through this API, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17. The 21 include the three of the first conversation that was tried, where the stall was first seen.
+- **The option was never seen to act.** With it, 28 of 28 responses began within a second and none was refused. Refusing is all the option does, so the difference from the 14 can be chance.
+- **A response that has begun can still be slow.** In both groups some replies took several seconds, up to about twelve, to produce their first word.
+
+On another model, `@cf/meta/llama-4-scout-17b-16e-instruct`:
+
+- **The option refused requests that would have been served.** Sent in turn, six requests without the option all began within a third of a second, and three of the six with it were refused with `429`. In an earlier run eight of eight with the option were refused, in about a tenth of a second each.
+
+That is the reason for the rule. Where nobody can take over, the option can only turn a request that might be served into a scripted reply.
+
+### What a visitor waits
+
+A provider is given up on when its response has not begun after 15 seconds, or when it has begun and its first word has not arrived 15 seconds later. With one provider the reply is then scripted.
+
+Whether a second provider would shorten that wait on the configured model is not known. It depends on the model refusing when asked, which it was never seen to do.
 
 ## Quota
 
@@ -43,15 +97,19 @@ Errors are logged with the path and the error message, and provider failures wit
 ## Local development
 
 ```bash
-cp .dev.vars.example .dev.vars   # optional: add provider keys
-pnpm --filter @privatmemo/api dev
+cp .dev.vars.example .dev.vars              # optional: add provider keys
+pnpm --filter @privatmemo/api dev           # needs no Cloudflare account; Workers AI is off
 curl http://localhost:8787/api/health
 ```
+
+Workers AI has no local version. To develop against the real one, sign in with `wrangler login` and start the API with `pnpm --filter @privatmemo/api run dev:ai` instead. Its replies then count against the account's daily allowance.
 
 ## Deploying
 
 ```bash
 pnpm build                                   # builds the web app into apps/web/dist
 pnpm --filter @privatmemo/api run deploy     # publishes the Worker with those assets
-wrangler secret put GROQ_API_KEY             # once per secret
+wrangler secret put GROQ_API_KEY             # optional: a provider with a key, once per secret
 ```
+
+Workers AI needs nothing after the deploy: the binding is part of the Worker's configuration.

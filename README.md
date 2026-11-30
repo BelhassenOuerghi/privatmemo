@@ -26,9 +26,9 @@ This file only claims what is merged and, for the live site, what was checked th
 | 3. Trained models | A recall ranker and a "worth remembering" classifier, run in the browser                                               | Both are trained and evaluated on the benchmark's data, with results for the [ranker](research/ranker/RESULTS.md) and the [classifier](research/salience/RESULTS.md). Neither is in the app: the ranker is fitted on another kind of text ([#28](../../issues/28)), and the classifier is not shown to be a better gate at the cost of the app's gate ([#32](../../issues/32)). |
 | 4. Extras         | A fully on-device private mode. A memory map and consolidation are ideas without an issue yet.                         | Planned ([#12](../../issues/12))                                                                                                                                                                                                                                                                                                                                                |
 
-The live site at [privatmemo.ouerghibelhassen.workers.dev](https://privatmemo.ouerghibelhassen.workers.dev) runs on Cloudflare's free plan. It is the build of `main` that was last deployed by hand, so it can be behind `main`: deploying on every merge waits for two repository secrets ([#7](../../issues/7)). The other thing still open inside Stage 1 is a model. No provider is connected, so replies are scripted on the device, and no reply written by a model has been checked on the live site yet.
+The live site at [privatmemo.ouerghibelhassen.workers.dev](https://privatmemo.ouerghibelhassen.workers.dev) runs on Cloudflare's free plan. It is the build of `main` that was last deployed by hand, so it can be behind `main`: deploying on every merge waits for two repository secrets ([#7](../../issues/7)). The other thing still open inside Stage 1 is a model on the live site. The Worker now reaches Cloudflare Workers AI through a binding, with no key, but the live site still runs the build from before that change: its replies are scripted on the device until the next deploy, and no reply written by a model has been checked there yet.
 
-What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Replies written by a real model have **not** been verified, because no provider key has been configured yet; every reply in those runs was the scripted fallback. On the live site, these were checked once, after the first deploy, with a browser driven by a script: sign-up, a first message and the memory saved from it, the sentence model loading from the site, the daily quota, the security headers, and that no request goes to another origin. A recall by meaning was not among them, and nothing rechecks the live site after a later deploy.
+What has and has not been verified: the whole app has been run locally (the Worker under `wrangler dev` serving the built web app) and driven end to end in a headless browser by the tests in [`e2e`](e2e), which CI runs on every change. They cover the whole flow, recall by meaning with the real model, and each fallback, and they fail on any request to another origin or any Content-Security-Policy violation. Only Chromium is tested. Those tests run without a model, so every reply in them is the scripted fallback. Replies written by a real model were checked outside CI, with the Worker running locally against Workers AI and a browser driven by a script: replies arrived as they were written, memories were extracted from a message by the model, and a new fact replaced an older one. One of the three messages in that session got no answer in time and was given a scripted reply. Stalls like that were then counted, on that one evening. The counts are in the [API's notes](apps/api/README.md#when-a-workers-ai-model-is-busy), and they do not say how often a visitor will wait. On the live site, these were checked once, after the first deploy, with a browser driven by a script: sign-up, a first message and the memory saved from it, the sentence model loading from the site, the daily quota, the security headers, and that no request goes to another origin. A recall by meaning was not among them, and nothing rechecks the live site after a later deploy.
 
 ## How it works
 
@@ -128,7 +128,10 @@ pnpm fetch-model    # optional: the sentence model for recall by meaning (22 MiB
 pnpm dev            # web app on http://localhost:5173, API on http://localhost:8787
 ```
 
-It works with no keys and without the model: replies are scripted, memories are found by matching words, and the rest of the memory system runs for real. To get model-written replies, copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` and add a key and a model id for any one provider.
+It works with no keys, no Cloudflare account and without the sentence model: replies are scripted, memories are found by matching words, and the rest of the memory system runs for real. There are two ways to get replies written by a model:
+
+- **Workers AI.** Sign in with `pnpm --filter @privatmemo/api exec wrangler login`, then start the API with `pnpm --filter @privatmemo/api run dev:ai` and the web app with `pnpm --filter @privatmemo/web dev`. Workers AI has no local version, so this uses the real service and the account's free daily allowance.
+- **Groq or OpenRouter.** Copy `apps/api/.dev.vars.example` to `apps/api/.dev.vars` and add a key and a model id.
 
 ```bash
 pnpm check          # lint, typecheck, tests with coverage, build
@@ -141,14 +144,18 @@ pnpm e2e            # browser tests against the built app (see e2e/README.md)
 
 The whole app is one Cloudflare Worker on the free plan.
 
-1. Optionally, choose a provider and set its model id in `apps/api/wrangler.jsonc`. A provider is only used when both its key and its model id are set, and `GROQ_MODEL` is empty by default. Without a provider the app works and replies are scripted, as on the public site today.
-2. Deploy, then store the provider's key as a secret if there is one:
-
 ```bash
 pnpm fetch-model
 pnpm build
 pnpm --filter @privatmemo/api run deploy
-pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY   # or another provider's key
+```
+
+A deployment needs nothing else to answer with a model. The Worker reaches Cloudflare Workers AI through a binding, so there is no key to create or store. On the Workers Free plan the daily allowance has no paid use beyond it, so it cannot cost anything; on a paid plan, use beyond the allowance is billed. With the configured model the allowance came to roughly 240 to 310 messages a day in the cases that were measured ([what they were](apps/api/README.md#the-free-allowance-of-workers-ai)). The model is `WORKERS_AI_MODEL` in `apps/api/wrangler.jsonc`. Leaving it empty turns Workers AI off, and replies are then scripted.
+
+Groq and OpenRouter are optional. Groq is tried before Workers AI and OpenRouter after it. Each needs its model id in `wrangler.jsonc` (`GROQ_MODEL` is empty by default) and its key stored as a secret:
+
+```bash
+pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY
 ```
 
 After that, a push to `main` deploys automatically once CI has passed, provided the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy job reports that it is not configured and stops.

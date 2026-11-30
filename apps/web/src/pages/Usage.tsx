@@ -1,8 +1,9 @@
 import { useApp } from '../state';
 
-const STATE_LABEL = {
-  ready: 'Ready',
-  'no-model': 'Key set, no model chosen',
+/** What each state is called on the page. None of them says that a provider works: the server does not try them. */
+export const STATE_LABEL = {
+  ready: 'Configured',
+  'no-model': 'No model id set',
   off: 'Not configured',
 } as const;
 

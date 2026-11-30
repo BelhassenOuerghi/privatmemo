@@ -10,13 +10,28 @@ import {
   subscriberKey,
   utcDay,
 } from '../src/http';
-import { completeOnce, configuredProviders, openChatStream, providerStatus } from '../src/providers';
+import {
+  type AiBinding,
+  completeOnce,
+  configuredProviders,
+  openChatStream,
+  providerStatus,
+} from '../src/providers';
+import workerConfig from '../wrangler.jsonc?raw';
+
+/**
+ * A stand-in for the Workers AI binding that takes its answers from the stubbed `fetch`, like the two
+ * providers reached over HTTP. A test can then script all three providers as one list, in the order
+ * they are tried. The tests of the binding itself, further down, use stand-ins of their own.
+ */
+const AI: AiBinding = {
+  run: (_model, _inputs, { signal }) => fetch('binding:workers-ai', { signal }),
+};
 
 const ALL_KEYS = {
   GROQ_API_KEY: 'gk',
   GROQ_MODEL: 'groq-model',
-  CLOUDFLARE_ACCOUNT_ID: 'acct',
-  CLOUDFLARE_AI_TOKEN: 'ct',
+  AI,
   WORKERS_AI_MODEL: '@cf/some/model',
   OPENROUTER_API_KEY: 'ok',
   OPENROUTER_MODEL: 'openrouter/free',
@@ -50,23 +65,49 @@ describe('provider configuration', () => {
     expect(providerStatus(ALL_KEYS).map((p) => p.state)).toEqual(['ready', 'ready', 'ready']);
   });
 
-  it('needs both the account id and the token for Workers AI', () => {
-    const status = providerStatus({ CLOUDFLARE_AI_TOKEN: 't', WORKERS_AI_MODEL: 'm' });
-    expect(status[1]?.state).toBe('off');
+  it('reaches Workers AI through its binding, with no key', () => {
+    expect(providerStatus({ AI, WORKERS_AI_MODEL: ' @cf/some/model ' })[1]).toEqual({
+      name: 'workers-ai',
+      label: 'Cloudflare Workers AI',
+      state: 'ready',
+      model: '@cf/some/model',
+    });
+    expect(providerStatus({ WORKERS_AI_MODEL: '@cf/some/model' })[1]?.state).toBe('off');
+    // An empty model id is how Workers AI is turned off where the binding cannot work, as in the browser tests.
+    expect(providerStatus({ AI, WORKERS_AI_MODEL: '' })[1]?.state).toBe('no-model');
+    expect(configuredProviders({ AI, WORKERS_AI_MODEL: '' })).toEqual([]);
   });
 
-  it('lists ready providers in fallback order with their endpoints', () => {
-    const providers = configuredProviders(ALL_KEYS);
-    expect(providers.map((p) => p.name)).toEqual(['groq', 'workers-ai', 'openrouter']);
-    expect(providers[1]?.url).toBe(
-      'https://api.cloudflare.com/client/v4/accounts/acct/ai/v1/chat/completions',
-    );
-    expect(providers[1]?.apiKey).toBe('ct');
+  it('lists ready providers in fallback order, each with its model id', () => {
+    const providers = configuredProviders({ ...ALL_KEYS, OPENROUTER_MODEL: ' openrouter/free ' });
+    expect(providers.map((p) => [p.name, p.model])).toEqual([
+      ['groq', 'groq-model'],
+      ['workers-ai', '@cf/some/model'],
+      ['openrouter', 'openrouter/free'],
+    ]);
     expect(configuredProviders({ GROQ_API_KEY: 'k' })).toEqual([]);
   });
 
+  it('sends a key without the spaces it may have been stored with', async () => {
+    const fetchMock = vi.fn(async () => sseResponse([delta('ok'), '[DONE]']));
+    vi.stubGlobal('fetch', fetchMock);
+    await openChatStream(
+      configuredProviders({ GROQ_API_KEY: ' gk\n', GROQ_MODEL: 'groq-model' }),
+      [{ role: 'user', content: 'Hi' }],
+      { maxTokens: 5, temperature: 0 },
+    );
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer gk');
+  });
+
+  it('finds its binding declared in the Worker configuration, under the name the code reads', () => {
+    // `env.AI` only exists on a deployed Worker if wrangler.jsonc declares it. Nothing else would notice
+    // if it were renamed or removed: the app would quietly go back to scripted replies.
+    expect(workerConfig).toMatch(/^\s*"ai":\s*\{\s*"binding":\s*"AI"/m);
+  });
+
   it('never exposes keys in the status', () => {
-    expect(JSON.stringify(providerStatus(ALL_KEYS))).not.toMatch(/"gk"|"ct"|"ok"/);
+    expect(JSON.stringify(providerStatus(ALL_KEYS))).not.toMatch(/"gk"|"ok"/);
   });
 });
 
@@ -113,10 +154,21 @@ describe('openChatStream', () => {
 
     const { stream, failures } = await openChatStream(configuredProviders(ALL_KEYS), messages, options);
     expect(stream?.provider.name).toBe('openrouter');
-    expect(failures.map((f) => [f.provider, f.status])).toEqual([
-      ['groq', 429],
-      ['workers-ai', 0],
+    expect(failures.map((f) => [f.provider, f.status, f.reason])).toEqual([
+      ['groq', 429, 'refused'],
+      ['workers-ai', 0, 'request failed'],
     ]);
+
+    // Each provider was asked in turn, the two over HTTP at their own address with their own key.
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual([
+      'https://api.groq.com/openai/v1/chat/completions',
+      'binding:workers-ai',
+      'https://openrouter.ai/api/v1/chat/completions',
+    ]);
+    const last = calls[2]?.[1] ?? {};
+    expect(new Headers(last.headers).get('authorization')).toBe('Bearer ok');
+    expect(JSON.parse(String(last.body))).toMatchObject({ model: 'openrouter/free', stream: true });
   });
 
   it('returns no stream when every provider fails', async () => {
@@ -242,6 +294,179 @@ describe('when a provider answers but does not deliver', () => {
       'no answer in time',
       'no answer in time',
     ]);
+  });
+});
+
+describe('Workers AI through its binding', () => {
+  const messages = [{ role: 'user' as const, content: 'Say hello to Alex.' }];
+  const options = { maxTokens: 40, temperature: 0.2 };
+  // The spaces around the id are there on purpose: the id that is sent must be the trimmed one.
+  const withBinding = (run: AiBinding['run']) => ({ AI: { run }, WORKERS_AI_MODEL: ' @cf/some/model ' });
+
+  /**
+   * What the binding streamed for this prompt on 2026-11-30, reduced to the fields that are read here.
+   * It differs from the plainest stream of this protocol in three ways. Every event carries token
+   * counts, and only the last one carries the totals. The totals come after the finish reason, in events
+   * without choices. And the model is named by another id than the one that was asked for.
+   */
+  const RECORDED = [
+    '{"model":"@cf/meta/llama-3.3-70b-instruct-sd","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}],"usage":{"prompt_tokens":47,"completion_tokens":0,"total_tokens":47},"response":""}',
+    '{"model":"@cf/meta/llama-3.3-70b-instruct-sd","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1},"response":"Hello"}',
+    '{"model":"@cf/meta/llama-3.3-70b-instruct-sd","choices":[{"index":0,"delta":{"content":" Alex"},"finish_reason":null}],"usage":{"prompt_tokens":0,"completion_tokens":1,"total_tokens":1},"response":" Alex"}',
+    '{"model":"@cf/meta/llama-3.3-70b-instruct-sd","choices":[{"index":0,"delta":{"content":"."},"finish_reason":"stop"}],"usage":{"prompt_tokens":0,"completion_tokens":2,"total_tokens":2},"response":"."}',
+    '{"model":"@cf/meta/llama-3.3-70b-instruct-sd","choices":[],"usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}',
+    '{"usage":{"prompt_tokens":47,"completion_tokens":4,"total_tokens":51},"response":""}',
+    '[DONE]',
+  ];
+
+  it('asks the binding for the raw response, and never uses the network itself', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const run = vi.fn<AiBinding['run']>(async () => sseResponse(RECORDED));
+
+    const { stream } = await openChatStream(configuredProviders(withBinding(run)), messages, options);
+    expect(stream?.provider.name).toBe('workers-ai');
+    // It is the only provider here, so the last in line: it is left to queue the request.
+    expect(run).toHaveBeenCalledExactlyOnceWith(
+      '@cf/some/model',
+      { messages, stream: true, max_tokens: 40, temperature: 0.2 },
+      { returnRawResponse: true, signal: expect.any(AbortSignal) },
+    );
+    expect(run.mock.calls[0]?.[2]).not.toHaveProperty('rejectIfBusy');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('asks a busy model to refuse at once only when a later provider is ready to take over', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('down', { status: 500 })),
+    );
+    /** What the binding was given for a reply and then for an extraction, next to these other settings. */
+    const given = async (others: Record<string, string>) => {
+      const run = vi.fn<AiBinding['run']>(async () => sseResponse(RECORDED));
+      const providers = configuredProviders({ ...withBinding(run), ...others });
+      await openChatStream(providers, messages, options);
+      await completeOnce(providers, messages, options);
+      expect(run.mock.calls.map((call) => call[1].stream)).toEqual([true, false]);
+      return run.mock.calls.map((call) => call[2]);
+    };
+    const asked = { returnRawResponse: true, rejectIfBusy: true, signal: expect.any(AbortSignal) };
+    const notAsked = { returnRawResponse: true, signal: expect.any(AbortSignal) };
+    const neither = (calls: unknown[]) => {
+      expect(calls).toEqual([notAsked, notAsked]);
+      for (const call of calls) expect(call).not.toHaveProperty('rejectIfBusy');
+    };
+
+    // A later provider with a key and a model id can take over, for a reply and for an extraction alike.
+    expect(await given({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' })).toEqual([
+      asked,
+      asked,
+    ]);
+    // A provider that is tried before it cannot take over from it.
+    neither(await given({ GROQ_API_KEY: 'gk', GROQ_MODEL: 'groq-model' }));
+    // Neither can a later one that has a key and no model id,
+    neither(await given({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: '' }));
+    // or a model id and no key. That is what this repository's own configuration sets.
+    neither(await given({ OPENROUTER_MODEL: 'openrouter/free' }));
+  });
+
+  it('reads the stream the binding really sends: its text, the model it names and the total token counts', async () => {
+    const run: AiBinding['run'] = async () => sseResponse(RECORDED);
+    const { stream } = await openChatStream(configuredProviders(withBinding(run)), messages, options);
+    let text = '';
+    for await (const part of stream?.deltas ?? []) text += part;
+    expect(text).toBe('Hello Alex.');
+    expect(stream?.model).toBe('@cf/meta/llama-3.3-70b-instruct-sd');
+    expect(stream?.usage()).toEqual({ promptTokens: 47, completionTokens: 4 });
+  });
+
+  it('reads a completion that is not streamed, which is how memories are extracted', async () => {
+    const run = vi.fn<AiBinding['run']>(async () =>
+      Response.json({
+        model: '@cf/meta/llama-3.3-70b-instruct-sd',
+        choices: [
+          { index: 0, message: { role: 'assistant', content: 'Hello Alex.' }, finish_reason: 'stop' },
+        ],
+        usage: { prompt_tokens: 47, completion_tokens: 4, total_tokens: 51 },
+        response: 'Hello Alex.',
+      }),
+    );
+    const { result } = await completeOnce(configuredProviders(withBinding(run)), messages, options);
+    expect(result?.text).toBe('Hello Alex.');
+    expect(run.mock.calls[0]?.[1]).toMatchObject({ stream: false });
+  });
+
+  it('moves on when the binding refuses, and when it throws', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => sseResponse([delta('from the next provider'), '[DONE]'])),
+    );
+    const next = { OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' };
+
+    // A refusal comes back as a status. This is what a busy model answered, asked not to queue the request.
+    const busy = {
+      name: 'AiError',
+      internalCode: 3040,
+      httpCode: 429,
+      message: 'AiError: AiError: Capacity temporarily exceeded, please try again.',
+      description: 'Capacity temporarily exceeded, please try again.',
+    };
+    const refusing: AiBinding['run'] = async () => Response.json(busy, { status: 429 });
+    const refused = await openChatStream(
+      configuredProviders({ ...withBinding(refusing), ...next }),
+      messages,
+      options,
+    );
+    expect(refused.stream?.provider.name).toBe('openrouter');
+    expect(refused.failures.map((f) => [f.provider, f.status, f.reason])).toEqual([
+      ['workers-ai', 429, 'refused'],
+    ]);
+
+    // Run without a connection to Cloudflare, the binding throws. Its message is not kept.
+    const throwing: AiBinding['run'] = async () => {
+      throw new Error('Binding AI needs to be run remotely');
+    };
+    const thrown = await openChatStream(
+      configuredProviders({ ...withBinding(throwing), ...next }),
+      messages,
+      options,
+    );
+    expect(thrown.stream?.provider.name).toBe('openrouter');
+    expect(thrown.failures.map((f) => [f.provider, f.status, f.reason])).toEqual([
+      ['workers-ai', 0, 'request failed'],
+    ]);
+    expect(JSON.stringify(thrown.failures.map((f) => f.message))).not.toContain('remotely');
+
+    // The same when memories are extracted, which is not streamed.
+    const fetchMock = vi.fn(
+      async () => new Response(JSON.stringify({ choices: [{ message: { content: 'extracted' } }] })),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const once = await completeOnce(
+      configuredProviders({ ...withBinding(throwing), ...next }),
+      messages,
+      options,
+    );
+    expect(once.result?.text).toBe('extracted');
+    expect(once.failures.map((f) => [f.provider, f.status, f.reason])).toEqual([
+      ['workers-ai', 0, 'request failed'],
+    ]);
+    expect(JSON.stringify(once.failures.map((f) => f.message))).not.toContain('remotely');
+  });
+
+  it('aborts a call the binding does not answer in time', async () => {
+    let signal: AbortSignal | undefined;
+    const silent: AiBinding['run'] = (_model, _inputs, given) => {
+      signal = given.signal;
+      return new Promise(() => {});
+    };
+    const { stream, failures } = await openChatStream(configuredProviders(withBinding(silent)), messages, {
+      ...options,
+      connectTimeoutMs: 40,
+    });
+    expect(stream).toBeNull();
+    expect(failures.map((f) => f.reason)).toEqual(['no response in time']);
+    expect(signal?.aborted).toBe(true);
   });
 });
 

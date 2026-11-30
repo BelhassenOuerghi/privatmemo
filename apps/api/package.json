@@ -6,7 +6,8 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/ensure-assets-dir.mjs && wrangler dev --port 8787",
+    "dev": "node scripts/ensure-assets-dir.mjs && wrangler dev --local --var WORKERS_AI_MODEL: --port 8787",
+    "dev:ai": "node scripts/ensure-assets-dir.mjs && wrangler dev --port 8787",
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },

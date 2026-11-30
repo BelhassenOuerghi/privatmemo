@@ -135,8 +135,8 @@ export function Inspector({
           )}
           {inspection.delivery === 'no-reply' && (
             <p className="note" style={{ marginTop: 10 }}>
-              This was sent to the PrivatMemo server, but no model answered, so the reply was scripted on this
-              device.
+              This was sent to the PrivatMemo server, which may have passed it on to a model provider, but no
+              model answered, so the reply was scripted on this device.
             </p>
           )}
 

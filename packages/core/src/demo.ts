@@ -22,7 +22,7 @@ function joinList(items: readonly string[]): string {
   return `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
 }
 
-export const DEMO_NOTICE = 'This is a scripted reply, because no language model is connected right now.';
+export const DEMO_NOTICE = 'This is a scripted reply, because no language model answered.';
 
 export function demoReply({ userName, saved, used }: DemoReplyInput): string {
   const name = userName.trim();
