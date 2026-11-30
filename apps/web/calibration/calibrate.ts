@@ -25,6 +25,7 @@ import {
 } from './analysis';
 import { loadDataset, loadLocalEncoder } from './loadModel';
 import { duplicatePairs, labelled, type Measured, type MessagePair, measure } from './measure';
+import { foundAt, METHODS, type Method, place } from './ranking';
 
 const f2 = (value: number) => value.toFixed(2);
 const f3 = (value: number) => value.toFixed(3);
@@ -444,6 +445,49 @@ say(
     `- **Against English memories it fails closed.** ${passedEnglish === 0 ? 'None' : passedEnglish} of the ${allPairs} unrelated pairs ${passedEnglish === 1 ? 'passes' : 'pass'} when the memories are in English. The price is in the other direction: the question about the city reaches the cut-off in only ${others.length - notFound.length} of the ${others.length} other languages, so a message in another language mostly recalls nothing.`,
     `- **Word hashing is not affected in the same way.** It compares the characters that are there, in any script, and lets through ${lexicalPassed} of the same ${allPairs} pairs.`,
     '- **What follows for the app.** The model may only be used for text it can read, stored statements should be in English, and for anything else matching words is the better tool.',
+  ].join('\n'),
+);
+
+// ---------------------------------------------------------------------- the order of memories
+
+const placed = place(sentence.measured.recall);
+const TOP = 4;
+const methodNames: Record<Method, string> = {
+  model: 'Sentence model',
+  words: 'Matching words (BM25)',
+  added: 'The two scores added',
+};
+const kindsOfMessage = [
+  { label: 'About something a memory bears on', rows: placed.filter((item) => !item.direct) },
+  { label: 'Asking for the memory itself', rows: placed.filter((item) => item.direct) },
+];
+/** A count that ties can make fractional, to one decimal and without a pointless ".0". */
+const some = (value: number) => {
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+};
+say(
+  '## 5. The order of memories: would matching words help?',
+  `Sections 1 to 4 are about cut-offs. This one is about the order, since the app takes the ${TOP} memories it ranks highest. The retrieval benchmark found that adding a word-matching score to the sentence model's helps when a question reuses the words of what answers it. These messages were written the other way: most share no word with the memory they bear on.`,
+  `For each message, the ${Object.keys(data.memories).length} memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised and added with equal weights, as in the benchmark. A relevant memory counts as found at k when it is among the first k. Memories with the same score share the places they tie for, which is why a count can have a fraction.`,
+  table(
+    ['Messages', 'Relevant memories', 'Order', 'Found at the top 1', `Found at the top ${TOP}`],
+    kindsOfMessage.flatMap((kind) =>
+      METHODS.map((method) => [
+        kind.label,
+        String(kind.rows.length),
+        methodNames[method],
+        some(foundAt(kind.rows, method, 1)),
+        some(foundAt(kind.rows, method, TOP)),
+      ]),
+    ),
+  ),
+  [
+    ...kindsOfMessage.map(
+      (kind) =>
+        `- **${kind.label}** (${kind.rows.length} relevant memories): at the top ${TOP}, ${some(foundAt(kind.rows, 'added', TOP))} are found with the two scores added and ${some(foundAt(kind.rows, 'model', TOP))} with the sentence model alone. At the top 1, ${some(foundAt(kind.rows, 'added', 1))} and ${some(foundAt(kind.rows, 'model', 1))}.`,
+    ),
+    `- These are counts on ${placed.length} hand-written pairs with ${Object.keys(data.memories).length} memories to choose from, where the top ${TOP} is a fifth of everything. They can show that an order fails; they cannot show that one is better by a little.`,
   ].join('\n'),
 );
 

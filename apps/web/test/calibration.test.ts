@@ -10,6 +10,7 @@ import {
   summarize,
 } from '../calibration/analysis';
 import { duplicatePairs, labelled, type MessagePair } from '../calibration/measure';
+import { chanceInTop, foundAt, place } from '../calibration/ranking';
 
 const pair = (score: number, positive: boolean): Scored => ({ score, positive });
 
@@ -149,5 +150,92 @@ describe('the rules that choose the cut-offs', () => {
   it('summarises a list of scores', () => {
     expect(summarize([0.3, 0.1, 0.2])).toMatchObject({ n: 3, min: 0.1, median: 0.2, max: 0.3 });
     expect(summarize([]).n).toBe(0);
+  });
+});
+
+describe('the order of memories for a message', () => {
+  const candidate = (
+    message: string,
+    memory: string,
+    score: number,
+    positive: boolean,
+    direct = false,
+  ): MessagePair => ({ message, memory, score, positive, direct, ambiguous: false });
+
+  it('shares the places among memories with the same score', () => {
+    // Nothing higher and nothing tied: first. Two higher: third, so not in the top 2.
+    expect(chanceInTop(0, 0, 1)).toBe(1);
+    expect(chanceInTop(2, 0, 2)).toBe(0);
+    expect(chanceInTop(2, 0, 3)).toBe(1);
+    // Tied with three others for the first four places: one chance in four of being first, sure of the top 4.
+    expect(chanceInTop(0, 3, 1)).toBe(0.25);
+    expect(chanceInTop(0, 3, 4)).toBe(1);
+    // One higher, tied with one other for places two and three: half a chance of the top 2.
+    expect(chanceInTop(1, 1, 2)).toBe(0.5);
+  });
+
+  it('orders by the embedder, by the words, and by both added, and says where the relevant memory lands', () => {
+    // The embedder prefers the wrong memory by a little; the words of the message are in the right one only.
+    const pairs = [
+      candidate('where is my cat', 'Has a dog called Rex', 0.5, false),
+      candidate('where is my cat', 'The cat is called Miso', 0.45, true),
+      candidate('where is my cat', 'Lives in Lisbon', 0.1, false),
+      candidate('where is my cat', 'Works as a nurse', 0.05, false),
+    ];
+    const [placed] = place(pairs);
+    expect(placed).toMatchObject({
+      message: 'where is my cat',
+      memory: 'The cat is called Miso',
+      direct: false,
+    });
+    expect(placed?.found.model(1)).toBe(0);
+    expect(placed?.found.model(2)).toBe(1);
+    expect(placed?.found.words(1)).toBe(1);
+    // Added, the clear lead by words outweighs the small lead of the other by the embedder.
+    expect(placed?.found.added(1)).toBe(1);
+    expect(foundAt(place(pairs), 'model', 1)).toBe(0);
+    expect(foundAt(place(pairs), 'added', 1)).toBe(1);
+  });
+
+  it('gives word matching a share of the places when no memory has a word of the message', () => {
+    const pairs = [
+      candidate('what should a doctor like me read', 'Works as a physician', 0.6, true),
+      candidate('what should a doctor like me read', 'Lives in Lisbon', 0.2, false),
+      candidate('what should a doctor like me read', 'Is vegetarian', 0.1, false),
+      candidate('what should a doctor like me read', 'Plays the cello', 0.0, false),
+    ];
+    const [placed] = place(pairs);
+    // All four tie at zero by words: one chance in four of the first place, one in two of the top 2.
+    expect(placed?.found.words(1)).toBe(0.25);
+    expect(placed?.found.words(2)).toBe(0.5);
+    // Words that say nothing leave the embedder's order as it is.
+    expect(placed?.found.model(1)).toBe(1);
+    expect(placed?.found.added(1)).toBe(1);
+  });
+
+  it('counts every relevant memory of a message, and keeps messages apart', () => {
+    const pairs = [
+      candidate('first', 'a', 0.9, true),
+      candidate('first', 'b', 0.8, true),
+      candidate('first', 'c', 0.1, false),
+      candidate('second', 'a', 0.1, false, true),
+      candidate('second', 'b', 0.2, false, true),
+      candidate('second', 'c', 0.7, true, true),
+    ];
+    const placed = place(pairs);
+    expect(placed.map((item) => [item.message, item.memory, item.direct])).toEqual([
+      ['first', 'a', false],
+      ['first', 'b', false],
+      ['second', 'c', true],
+    ]);
+    expect(foundAt(placed, 'model', 1)).toBe(2);
+    expect(foundAt(placed, 'model', 2)).toBe(3);
+    expect(
+      foundAt(
+        placed.filter((item) => item.direct),
+        'model',
+        1,
+      ),
+    ).toBe(1);
   });
 });

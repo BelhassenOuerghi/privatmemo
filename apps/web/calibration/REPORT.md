@@ -219,6 +219,25 @@ The model was trained on English. Below are six memories and four messages that 
 - **Word hashing is not affected in the same way.** It compares the characters that are there, in any script, and lets through 4 of the same 144 pairs.
 - **What follows for the app.** The model may only be used for text it can read, stored statements should be in English, and for anything else matching words is the better tool.
 
+## 5. The order of memories: would matching words help?
+
+Sections 1 to 4 are about cut-offs. This one is about the order, since the app takes the 4 memories it ranks highest. The retrieval benchmark found that adding a word-matching score to the sentence model's helps when a question reuses the words of what answers it. These messages were written the other way: most share no word with the memory they bear on.
+
+For each message, the 20 memories are ordered three ways: by the sentence model, by BM25 on their words, and by the two scores standardised and added with equal weights, as in the benchmark. A relevant memory counts as found at k when it is among the first k. Memories with the same score share the places they tie for, which is why a count can have a fraction.
+
+| Messages                          | Relevant memories | Order                 | Found at the top 1 | Found at the top 4 |
+| --------------------------------- | ----------------- | --------------------- | ------------------ | ------------------ |
+| About something a memory bears on | 24                | Sentence model        | 20                 | 24                 |
+| About something a memory bears on | 24                | Matching words (BM25) | 3                  | 6.4                |
+| About something a memory bears on | 24                | The two scores added  | 19                 | 24                 |
+| Asking for the memory itself      | 12                | Sentence model        | 10                 | 12                 |
+| Asking for the memory itself      | 12                | Matching words (BM25) | 9.1                | 9.6                |
+| Asking for the memory itself      | 12                | The two scores added  | 12                 | 12                 |
+
+- **About something a memory bears on** (24 relevant memories): at the top 4, 24 are found with the two scores added and 24 with the sentence model alone. At the top 1, 19 and 20.
+- **Asking for the memory itself** (12 relevant memories): at the top 4, 12 are found with the two scores added and 12 with the sentence model alone. At the top 1, 12 and 10.
+- These are counts on 36 hand-written pairs with 20 memories to choose from, where the top 4 is a fifth of everything. They can show that an order fails; they cannot show that one is better by a little.
+
 ## Values in the code
 
 | Embedder                                    | Recall | Related | Duplicate | How set                                                                                                                              |
