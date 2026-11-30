@@ -1,7 +1,7 @@
 {
   "about": "A linear classifier on a sentence vector: is something in this text worth remembering? Fitted on LoCoMo. A research result: it is not used by the app. See RESULTS.md and MODEL_CARD.md.",
   "licence": "Non-commercial use only. Derived from LoCoMo, which is licensed CC BY-NC 4.0. The MIT licence of this repository's code does not cover this file.",
-  "input": "The vector the sentence model (all-MiniLM-L6-v2, mean pooled, normalised) gives for the text.",
+  "input": "The vector the app's sentence model gives for the text: all-MiniLM-L6-v2 in its 8-bit quantised export, mean pooled and normalised (embedder id all-MiniLM-L6-v2-q8-mean).",
   "score": "The dot product of the vector and the weights, plus the intercept. A text passes when its score is at least the threshold.",
   "intercept": -0.3749271456386536,
   "threshold": -0.6933577114255867,

@@ -5,17 +5,19 @@ As in the ranker's report, every sentence that states a direction is chosen from
 
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import Any
 
 import numpy as np
 
 from common.intervals import mean_interval
-from common.prose import IN_A_CELL, IN_WORDS, bullets, pct, points, table, verdict
+from common.prose import EDGE, IN_A_CELL, IN_WORDS, bullets, pct, points, table, verdict
 
-from .classify import CANDIDATE, HAND_WRITTEN, INPUTS, LENGTH, Classifier, design
+from .classify import CANDIDATE, HAND_WRITTEN, INPUTS, LENGTH, MODEL_AND_LENGTH, Classifier, design
 from .data import Turns
 from .evaluate import (
     SEEDS,
+    TIE_DRAWS,
     auroc,
     average_precision,
     fitted_on_everything,
@@ -23,11 +25,14 @@ from .evaluate import (
     pass_rate,
     precision,
     recall,
+    recall_at_the_same_number,
     shuffle_within_conversations,
 )
 
-#: Other strengths of regularisation, run after the fact to show how much the result depends on it.
-OTHER_SETTINGS = (0.1, 10.0)
+#: Settings tried after the fact, on the candidate: the regularisation, and whether the inputs are standardised.
+OTHER_SETTINGS = ((0.01, False), (0.1, False), (10.0, False), (100.0, False), (1.0, True))
+#: Shares of turns passed at which the gates are compared, besides the share the app's gate passes.
+OTHER_SHARES = (0.2, 0.3, 0.4, 0.5)
 LICENCE = (
     "Non-commercial use only. Derived from LoCoMo, which is licensed CC BY-NC 4.0. "
     "The MIT licence of this repository's code does not cover this file."
@@ -41,21 +46,47 @@ def _interval(values: np.ndarray) -> dict[str, float]:
 
 def compute(turns: Turns) -> dict[str, Any]:
     """Every number the report shows, as plain data. Each interval is over the conversations."""
-    runs = {name: held_out(turns, parts) for name, parts in INPUTS.items()}
+    runs = {name: held_out(turns, parts, shares=OTHER_SHARES) for name, parts in INPUTS.items()}
     scores = {HAND_WRITTEN: turns.salience, **{name: run.scores for name, run in runs.items()}}
     area = {name: auroc(turns, values) for name, values in scores.items()}
     precise = {name: average_precision(turns, values) for name, values in scores.items()}
 
-    gate_recall = recall(turns, turns.gate)
+    gate_recall, gate_passes = recall(turns, turns.gate), pass_rate(turns, turns.gate)
     at_cost = {
         name: {
             "passes": _interval(pass_rate(turns, run.passes)),
             "recall": _interval(recall(turns, run.passes)),
             "precision": _interval(precision(turns, run.passes)),
             "recall_against_the_gate": _interval(recall(turns, run.passes) - gate_recall),
+            "passes_against_the_gate": _interval(pass_rate(turns, run.passes) - gate_passes),
         }
         for name, run in runs.items()
     }
+
+    # Added after the first results: the same comparison at other shares of turns passed. The
+    # hand-written score has few values, so few shares it can be set to. At any other it is
+    # measured at the number of turns the classifier passes in each conversation, with a
+    # random order among the turns it scores the same.
+    settings_of_the_score = [
+        {
+            "at_least": float(value),
+            "passes": float(pass_rate(turns, turns.salience >= value).mean()),
+            "recall": float(recall(turns, turns.salience >= value).mean()),
+        }
+        for value in np.unique(turns.salience)[::-1]
+    ]
+    at_other_costs = {}
+    for name, run in runs.items():
+        at_other_costs[name] = {}
+        for share in OTHER_SHARES:
+            passes = run.passes_at[share]
+            mine, its = recall(turns, passes), recall_at_the_same_number(turns, turns.salience, passes)
+            at_other_costs[name][f"{share:g}"] = {
+                "passes": _interval(pass_rate(turns, passes)),
+                "recall": _interval(mine),
+                "hand_written": _interval(its),
+                "difference": _interval(mine - its),
+            }
 
     # Checks, all on the candidate. Fitted on labels moved to random turns it should rank no
     # better than a coin; so should the real scores against moved labels; and fitted on
@@ -82,6 +113,23 @@ def compute(turns: Turns) -> dict[str, Any]:
     final, threshold = fitted_on_everything(turns, parts)
     seen = auroc(turns, final.score(design(turns, parts)))
 
+    sensitivity = []
+    for regularisation, standardise in OTHER_SETTINGS:
+        other = auroc(
+            turns,
+            held_out(
+                turns, parts, settings=Classifier(regularisation=regularisation, standardise=standardise)
+            ).scores,
+        )
+        sensitivity.append(
+            {
+                "regularisation": regularisation,
+                "standardised": standardise,
+                "auroc": float(other.mean()),
+                "against_the_hand_written_score": _interval(other - area[HAND_WRITTEN]),
+            }
+        )
+
     cited, others = turns.labels, ~turns.labels
     return {
         "licence": LICENCE,
@@ -98,6 +146,8 @@ def compute(turns: Turns) -> dict[str, Any]:
             "candidate": CANDIDATE,
             "inputs": {name: list(parts) for name, parts in INPUTS.items()},
             "seeds": list(SEEDS),
+            "tie_draws": TIE_DRAWS,
+            "other_shares": list(OTHER_SHARES),
         },
         "methods": {
             name: {"auroc": _interval(area[name]), "average_precision": _interval(precise[name])}
@@ -115,11 +165,13 @@ def compute(turns: Turns) -> dict[str, Any]:
             for reference in (HAND_WRITTEN, LENGTH)
         },
         "gate": {
-            "passes": _interval(pass_rate(turns, turns.gate)),
+            "passes": _interval(gate_passes),
             "recall": _interval(gate_recall),
             "precision": _interval(precision(turns, turns.gate)),
         },
         "at_the_gates_cost": at_cost,
+        "settings_of_the_hand_written_score": settings_of_the_score,
+        "at_other_costs": at_other_costs,
         "controls": {
             "trained_on_moved_labels": {"auroc": _interval(trained_on_moved)},
             "scored_against_moved_labels": {"auroc": _interval(scored_against_moved)},
@@ -128,17 +180,7 @@ def compute(turns: Turns) -> dict[str, Any]:
                 "difference": _interval(seen - area[CANDIDATE]),
             },
         },
-        "sensitivity": [
-            {
-                "regularisation": value,
-                "auroc": float(
-                    auroc(
-                        turns, held_out(turns, parts, settings=Classifier(regularisation=value)).scores
-                    ).mean()
-                ),
-            }
-            for value in OTHER_SETTINGS
-        ],
+        "sensitivity": sensitivity,
         "candidate": {
             "inputs": list(parts),
             "weights": final.weights.tolist(),
@@ -154,7 +196,7 @@ def weights_file(results: dict[str, Any]) -> dict[str, Any]:
     return {
         "about": "A linear classifier on a sentence vector: is something in this text worth remembering? Fitted on LoCoMo. A research result: it is not used by the app. See RESULTS.md and MODEL_CARD.md.",
         "licence": results["licence"],
-        "input": "The vector the sentence model (all-MiniLM-L6-v2, mean pooled, normalised) gives for the text.",
+        "input": "The vector the app's sentence model gives for the text: all-MiniLM-L6-v2 in its 8-bit quantised export, mean pooled and normalised (embedder id all-MiniLM-L6-v2-q8-mean).",
         "score": "The dot product of the vector and the weights, plus the intercept. A text passes when its score is at least the threshold.",
         "intercept": candidate["intercept"],
         "threshold": candidate["threshold"],
@@ -185,6 +227,10 @@ def _share(entry: dict[str, float]) -> str:
     return f"{pct(entry['mean'])} ({pct(max(0.0, entry['low']))} to {pct(min(1.0, entry['high']))})"
 
 
+def _points_interval(entry: dict[str, float]) -> str:
+    return f"{points(entry['mean'])} ({points(entry['low'])} to {points(entry['high'])})"
+
+
 def _points_judged(entry: dict[str, float]) -> str:
     return f"{points(entry['mean'])} ({points(entry['low'])} to {points(entry['high'])}, {IN_WORDS[verdict(entry)]})"
 
@@ -194,47 +240,73 @@ def render(results: dict[str, Any]) -> str:
     data, setup = results["dataset"], results["setup"]
     methods, against = results["methods"], results["against"]
     gate, at_cost, controls = results["gate"], results["at_the_gates_cost"], results["controls"]
+    elsewhere, steps = results["at_other_costs"], results["settings_of_the_hand_written_score"]
     candidate = setup["candidate"]
     conversations = data["conversations"]
     order = sorted(methods, key=lambda name: -methods[name]["auroc"]["mean"])
     learned = [name for name in order if name != HAND_WRITTEN]
+    shares = [f"{share:g}" for share in setup["other_shares"]]
+
+    def of_turns(share: str) -> str:
+        return f"{float(share):.0%}"
+
+    def setting(entry: dict[str, Any]) -> str:
+        return f"C = {entry['regularisation']:g}" + (", inputs standardised" if entry["standardised"] else "")
 
     # ---- sentences that depend on how the numbers came out
 
-    longer = data["words_cited"] > data["words_others"]
     vs_hand, vs_length = against[HAND_WRITTEN][candidate]["auroc"], against[LENGTH][candidate]["auroc"]
     hand_vs_length = against[LENGTH][HAND_WRITTEN]["auroc"]
     at_gate = at_cost[candidate]["recall_against_the_gate"]
+    areas = f"The area under the curve is {_area(methods[candidate]['auroc']['mean'])} against {_area(methods[HAND_WRITTEN]['auroc']['mean'])}: {_delta_judged(vs_hand)}."
 
     ranks = {
-        "ahead": f"**The classifier on the sentence vector ranks turns better than the app's hand-written score.** The area under the curve is {_area(methods[candidate]['auroc']['mean'])} against {_area(methods[HAND_WRITTEN]['auroc']['mean'])}: {_delta_judged(vs_hand)}.",
-        "behind": f"**The classifier on the sentence vector ranks turns worse than the app's hand-written score.** The area under the curve is {_area(methods[candidate]['auroc']['mean'])} against {_area(methods[HAND_WRITTEN]['auroc']['mean'])}: {_delta_judged(vs_hand)}.",
-        "level": f"**The classifier on the sentence vector is not shown to rank turns better than the app's hand-written score, or worse.** The area under the curve is {_area(methods[candidate]['auroc']['mean'])} against {_area(methods[HAND_WRITTEN]['auroc']['mean'])}: {_delta_judged(vs_hand)}.",
-        "edge": f"**Whether the classifier on the sentence vector ranks turns better than the app's hand-written score is borderline.** The area under the curve is {_area(methods[candidate]['auroc']['mean'])} against {_area(methods[HAND_WRITTEN]['auroc']['mean'])}: {_delta_judged(vs_hand)}.",
-    }[verdict(vs_hand)]
+        "ahead": "**The classifier on the sentence vector ranks turns better than the app's hand-written score.**",
+        "behind": "**The classifier on the sentence vector ranks turns worse than the app's hand-written score.**",
+        "level": "**The classifier on the sentence vector is not shown to rank turns better than the app's hand-written score, or worse.**",
+        "edge": "**Whether the classifier on the sentence vector ranks turns better than the app's hand-written score is borderline.**",
+    }[verdict(vs_hand)] + f" {areas}"
+    otherwise = [
+        f"with {setting(entry)} it is {IN_A_CELL[verdict(entry['against_the_hand_written_score'])].replace('no', 'not established')}"
+        for entry in results["sensitivity"]
+        if verdict(entry["against_the_hand_written_score"]) != verdict(vs_hand)
+    ]
+    ranks += (
+        f" That depends on the setting: {', '.join(otherwise)}."
+        if otherwise
+        else " It comes out the same way at every other setting tried."
+    )
 
     length = {
-        "ahead": f"**It sees more than the length of a turn.** Against a classifier that is given only the number of words, it is {_delta_judged(vs_length)}.",
-        "behind": f"**The length of a turn alone does better.** Against a classifier that is given only the number of words, it is {_delta_judged(vs_length)}.",
-        "level": f"**It is not shown to see more than the length of a turn.** Against a classifier that is given only the number of words, it is {_delta_judged(vs_length)}.",
-        "edge": f"**Whether it sees more than the length of a turn is borderline.** Against a classifier that is given only the number of words, it is {_delta_judged(vs_length)}.",
+        "ahead": "**It ranks better than the length of a turn alone.**",
+        "behind": "**The length of a turn alone ranks better.**",
+        "level": "**It is not shown to rank better than the length of a turn alone, or worse.**",
+        "edge": "**Whether it ranks better than the length of a turn alone is borderline.**",
     }[verdict(vs_length)]
-    length += f" The length alone gets {_area(methods[LENGTH]['auroc']['mean'])}, and against it the hand-written score is {_delta_judged(hand_vs_length)}."
-    if longer:
-        length += f" Length carries a good deal here because cited turns are longer: {data['words_cited']:.0f} words on average against {data['words_others']:.0f}."
+    length += f" Against a classifier that is given only the number of words, it is {_delta_judged(vs_length)}. The length alone gets {_area(methods[LENGTH]['auroc']['mean'])}, and against it the hand-written score is {_delta_judged(hand_vs_length)}."
+    with_length = against[LENGTH].get(MODEL_AND_LENGTH, {}).get("auroc")
+    if with_length is not None:
+        length += (
+            f" The vector does carry something the length does not: with the length added, it is {_delta_judged(with_length)} against the length alone."
+            if verdict(with_length) == "ahead"
+            else f" With the length added, it is {_delta_judged(with_length)} against the length alone."
+        )
+    if data["words_cited"] > data["words_others"] and methods[LENGTH]["auroc"]["low"] > 0.5 + EDGE:
+        length += f" Length says this much here because cited turns are longer: {data['words_cited']:.0f} words on average against {data['words_others']:.0f}."
 
+    off_cost = at_cost[candidate]["passes_against_the_gate"]["mean"]
+    where = "At the cost of the app's gate" if abs(off_cost) < 0.03 else "Near the cost of the app's gate"
     cost = {
-        "ahead": "**At the same cost as the app's gate, it lets more of the cited turns through.**",
-        "behind": "**At the same cost as the app's gate, it lets fewer of the cited turns through.**",
-        "level": "**At the same cost as the app's gate, it is not shown to let more of the cited turns through, or fewer.**",
-        "edge": "**At the same cost as the app's gate, whether it lets more of the cited turns through is borderline.**",
+        "ahead": f"**{where}, it lets more of the cited turns through.**",
+        "behind": f"**{where}, it lets fewer of the cited turns through.**",
+        "level": f"**{where}, it is not shown to let more of the cited turns through, or fewer.**",
+        "edge": f"**{where}, whether it lets more of the cited turns through is borderline.**",
     }[verdict(at_gate)]
     cost += f" The gate passes {pct(gate['passes']['mean'])} of all turns and {pct(gate['recall']['mean'])} of the cited ones. With its threshold set to pass the same share on the conversations it was fitted on, the classifier passes {pct(at_cost[candidate]['passes']['mean'])} of the turns of a conversation it has not seen and {pct(at_cost[candidate]['recall']['mean'])} of the cited ones: {_points_judged(at_gate)} points."
 
-    # The classifier that ranks best, when it is not the candidate: what it is, and whether it is a better gate.
+    # The classifier that ranks best, when it is not the candidate.
     best = order[0]
     if best not in (candidate, HAND_WRITTEN):
-        best_gate = at_cost[best]["recall_against_the_gate"]
         best_reading = (
             f"**The best at ranking is another one: {best[0].lower()}{best[1:]}.** Its area under the curve is {_area(methods[best]['auroc']['mean'])}: {_delta_judged(against[HAND_WRITTEN][best]['auroc'])} against the hand-written score"
             + (
@@ -242,19 +314,42 @@ def render(results: dict[str, Any]) -> str:
                 if best != LENGTH
                 else ""
             )
-            + f". As a gate at the app's cost it passes {pct(at_cost[best]['recall']['mean'])} of the cited turns, which against the app's gate is {_points_judged(best_gate)} points."
+            + f". As a gate at the app's cost it passes {pct(at_cost[best]['recall']['mean'])} of the cited turns, which against the app's gate is {_points_judged(at_cost[best]['recall_against_the_gate'])} points."
         )
     else:
         best_reading = ""
 
-    stays = verdict(at_gate) != "ahead" and all(
+    # At other costs. The widest stretch of shares the hand-written score cannot be set to:
+    reachable = sorted(step["passes"] for step in steps)
+    below, above = max(pairwise(reachable), key=lambda pair: pair[1] - pair[0], default=(0.0, 1.0))
+    lower = {name: [verdict(elsewhere[name][share]["difference"]) for share in shares] for name in elsewhere}
+    named = [candidate] + ([best] if best_reading else [])
+
+    def at_each_share(name: str) -> str:
+        return ", ".join(
+            f"{_points_judged(elsewhere[name][share]['difference'])} at {of_turns(share)}" for share in shares
+        )
+
+    if all(word == "ahead" for word in lower[candidate]):
+        cheaper = "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can.**"
+    elif "ahead" in lower[candidate]:
+        cheaper = "**Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can, at some shares and not at others.**"
+    else:
+        cheaper = "**Set to pass fewer turns, it is not shown to do better than the hand-written score.**"
+    cheaper += f" This comparison was added after the first results. The hand-written score has {len(steps)} values, so as a gate it can pass {', '.join(pct(share) for share in reachable)} of turns and nothing in between; the widest gap is from {pct(below)} to {pct(above)}. To compare elsewhere, it is given a random order among the turns it scores the same. In points of the cited turns passed, the candidate against it is {at_each_share(candidate)}."
+    if best_reading:
+        cheaper += f" {best} is {at_each_share(best)}."
+
+    nobody_ahead_at_the_gate = all(
         verdict(entry["recall_against_the_gate"]) != "ahead" for entry in at_cost.values()
     )
-    outcome = (
-        "**So nothing here is a reason to replace the app's gate.** A learned score ranks the turns better over the whole range, but the gate works at one point of that range, and at that point none of the learned classifiers is shown to let more of the cited turns through."
-        if stays
-        else "**At the app's own cost, a learned classifier lets more of the cited turns through than the gate.** Whether that holds for the app's own messages is the open question below."
-    )
+    somebody_ahead_below = any("ahead" in lower[name] for name in named)
+    if not nobody_ahead_at_the_gate:
+        outcome = "**At the app's own cost, a learned classifier lets more of the cited turns through than the gate.** Whether that holds for the app's own messages is the open question below."
+    elif somebody_ahead_below:
+        outcome = f"**So at the share of turns the gate passes today, nothing here is a reason to replace it. To pass fewer, a learned score is the way.** At today's share none of the learned classifiers is shown to let more of the cited turns through. Below it, the hand-written score has no setting of its own until {pct(below)}, and a learned score lets more of the cited turns through than the hand-written one given a random order. Passing fewer turns also loses cited ones, whichever score decides. Whether that is wanted is a question about the app's daily quota, not about the classifier."
+    else:
+        outcome = "**So nothing here is a reason to replace the app's gate**, at the share of turns it passes today or at a lower one."
 
     seen = controls["fitted_on_everything"]
     gap = seen["difference"]["mean"]
@@ -279,7 +374,7 @@ def render(results: dict[str, Any]) -> str:
             [
                 f'**"Worth remembering" means here: cited by the dataset.** LoCoMo, the dataset of the retrieval benchmark, comes with short statements about each speaker, written by a language model session by session, and each statement names the turn it was taken from. A turn that is cited is one an extractor found something in. {pct(data["cited"])} of the {data["turns"]:,} turns are cited. It is not the app\'s own extractor, which needs a model provider to run; it stands in for one.',
                 f"**Held out means a whole conversation.** There are {conversations} conversations. Each is scored by a classifier fitted on the others.",
-                f"**Nothing was chosen on a result.** The classifiers, what each of them sees, the regularisation (scikit-learn's default, C = {setup['regularisation']:g}) and which of them is the candidate for the app were fixed before the first run. Other strengths of regularisation were run afterwards and are shown as such.",
+                f"**What was fixed before the first run, and what was not.** The classifiers, what each of them sees, the regularisation (scikit-learn's default, C = {setup['regularisation']:g}), which of them is the candidate for the app, and the comparison at the cost of the app's gate were fixed before the first run. Two things were added after it and are marked where they appear: other settings of the candidate, and the comparison at other shares of turns passed.",
                 "**The length of a turn is a baseline of its own.** A classifier can look good by learning that long turns are cited more often. One classifier is given the number of words and nothing else, and every other is compared with it.",
                 "**These are turns of two characters chatting**, written by language models and checked by people. Both speakers count. A message typed to a companion may read differently.",
                 f"**There are only {conversations} conversations.** Every figure is the mean over the conversations, each counted once, with a 95% interval from how they differ (Student's t with {conversations - 1} degrees of freedom). A difference is taken conversation by conversation. It is called established when its interval is clear of zero by more than half a point (0.005 for an area under the curve), borderline when the interval ends within that of zero, and not established otherwise.",
@@ -292,20 +387,20 @@ def render(results: dict[str, Any]) -> str:
             [
                 [
                     "Data",
-                    f"Every turn of LoCoMo (revision `{data['revision'][:12]}`), as bare text, with a shared picture as its caption: {data['turns']:,} turns in {conversations} conversations. For each, the app's own score and gate, the number of words, and the vectors of the sentence model and of the hashing embedder. Written by `pnpm benchmark:features`, with the app's own code.",
+                    f"Every turn of LoCoMo (revision `{data['revision'][:12]}`), as bare text, with a shared picture as its caption: {data['turns']:,} turns in {conversations} conversations. For each, the app's own score and gate, the number of words, and the vectors of the app's sentence model (all-MiniLM-L6-v2 in its 8-bit quantised export) and of its hashing embedder. Written by `pnpm benchmark:features`, with the app's own code.",
                 ],
                 ["Label", "Whether one of the dataset's observations cites the turn."],
                 [
                     "Classifiers",
-                    "The app's hand-written score, as it is. And four logistic regressions: on the number of words alone (its logarithm), on the hashing vector, on the sentence vector, and on the sentence vector with the number of words. The one on the sentence vector alone is the candidate: the app computes that vector for every message anyway.",
+                    "The app's hand-written score, as it is. And four logistic regressions: on the number of words alone (its logarithm), on the hashing vector, on the sentence vector, and on the sentence vector with the number of words. The one on the sentence vector alone is the candidate: the app computes that vector for every message anyway. The inputs are used as they are, not standardised.",
                 ],
                 [
                     "Ranking",
-                    "The area under the ROC curve: the chance that a cited turn is scored above one that is not; 0.5 is a coin. And the average precision, for which a score that knows nothing gets the share of cited turns.",
+                    f"The area under the ROC curve: the chance that a cited turn is scored above one that is not; 0.5 is a coin, and two turns with the same score count as half. And the average precision, for which a score that knows nothing gets the share of cited turns; turns with the same score are put in a random order, averaged over {setup['tie_draws']} orders. The hand-written score has few values, so many ties.",
                 ],
                 [
                     "As a gate",
-                    "The app's gate passes a certain share of turns. Each learned classifier gets the threshold that passes the same share on the conversations it was fitted on, and is then measured on the one left out: what share it passes there, and how many of the cited turns are among them.",
+                    "The app's gate passes a certain share of turns. Each learned classifier gets the threshold that passes the same share on the conversations it was fitted on, and is then measured on the one left out. The share it passes there is close to the gate's and not equal to it, so both are shown.",
                 ],
             ],
         ),
@@ -379,12 +474,35 @@ def render(results: dict[str, Any]) -> str:
                         _share(at_cost[name]["passes"]),
                         _share(at_cost[name]["recall"]),
                         _share(at_cost[name]["precision"]),
-                        f"{points(at_cost[name]['recall_against_the_gate']['mean'])} ({points(at_cost[name]['recall_against_the_gate']['low'])} to {points(at_cost[name]['recall_against_the_gate']['high'])}), {IN_A_CELL[verdict(at_cost[name]['recall_against_the_gate'])]}",
+                        f"{_points_interval(at_cost[name]['recall_against_the_gate'])}, {IN_A_CELL[verdict(at_cost[name]['recall_against_the_gate'])]}",
                     ]
                     for name in learned
                 ],
             ],
         ),
+        "## As a gate, at other costs",
+        f"Added after the first results: the comparison above is at one share of turns only. The hand-written score has {len(steps)} values. Used as a gate at each of them, it passes:",
+        table(
+            ["Score at least", *[f"{step['at_least']:g}" for step in steps]],
+            [
+                ["Of all turns, passes", *[pct(step["passes"]) for step in steps]],
+                ["Of the cited turns, passes", *[pct(step["recall"]) for step in steps]],
+            ],
+        ),
+        "It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on, and the hand-written score is measured at the number of turns the classifier passes in the conversation left out, with a random order among the turns it scores the same. Cited turns passed, in points, the classifier against the hand-written score:",
+        table(
+            ["Classifier", *[f"{of_turns(share)} of turns" for share in shares]],
+            [
+                [name, *[_points_interval(elsewhere[name][share]["difference"]) for share in shares]]
+                for name in learned
+            ],
+        ),
+        "Is the difference established?",
+        table(
+            ["Classifier", *[f"{of_turns(share)} of turns" for share in shares]],
+            [[name, *[IN_A_CELL[word] for word in lower[name]]] for name in learned],
+        ),
+        f"For scale, the candidate passes {', '.join(pct(elsewhere[candidate][share]['recall']['mean']) for share in shares)} of the cited turns at those shares, against {pct(gate['recall']['mean'])} for the app's gate at the share it passes today.",
         "## Checks",
         f"All on the candidate, the classifier on the sentence vector. Area under the ROC curve; the shuffles are repeated with {len(setup['seeds'])} seeds and averaged.",
         bullets(
@@ -396,13 +514,23 @@ def render(results: dict[str, Any]) -> str:
             ]
         ),
         "## Other settings",
-        "The regularisation was fixed before the first run. These were run afterwards, on the candidate, to show how much the result depends on it. Neither was used to choose anything.",
+        "The regularisation was fixed before the first run. These were run afterwards, on the candidate, to show how much the result depends on it. None was used to choose anything. A sentence vector has length 1, so each of its coordinates is small, and a given C holds its weights back more than it would the weight of a larger input. The last row puts every input on the same footing first, with the mean and spread of the conversations fitted on.",
         table(
-            ["C", "Area under the ROC curve"],
+            ["Setting", "Area under the ROC curve", "Against the app's hand-written score", "Established?"],
             [
-                [f"{setup['regularisation']:g} (as reported)", _area(methods[candidate]["auroc"]["mean"])],
+                [
+                    f"C = {setup['regularisation']:g} (as reported)",
+                    _area(methods[candidate]["auroc"]["mean"]),
+                    _delta(vs_hand),
+                    IN_A_CELL[verdict(vs_hand)],
+                ],
                 *[
-                    [f"{entry['regularisation']:g}", _area(entry["auroc"])]
+                    [
+                        setting(entry),
+                        _area(entry["auroc"]),
+                        _delta(entry["against_the_hand_written_score"]),
+                        IN_A_CELL[verdict(entry["against_the_hand_written_score"])],
+                    ]
                     for entry in results["sensitivity"]
                 ],
             ],
@@ -414,6 +542,7 @@ def render(results: dict[str, Any]) -> str:
                 length,
                 cost,
                 *([best_reading] if best_reading else []),
+                cheaper,
                 outcome,
                 "**What it does not show:** which gate is the better one for the app. The labels are another extractor's choices on another kind of text. The app's extractor keeps what a person says about themselves to a companion; the dataset's observations were written about both sides of a chat between two characters, and cite a large share of all turns. Whether the result carries over needs messages of the app's own kind, labelled by the app's own extractor, which needs a model provider. Until then the hand-written score stays in the app.",
             ]

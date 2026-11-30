@@ -9,13 +9,16 @@ from salience.data import NAME, is_present, load
 from salience.evaluate import (
     auroc,
     average_precision,
+    expected_recall_of_the_top,
     fitted_on_everything,
     held_out,
     pass_rate,
     precision,
     recall,
+    recall_at_the_same_number,
     shuffle_within_conversations,
     threshold_at_the_gates_cost,
+    threshold_for_share,
 )
 
 # ------------------------------------------------------------------------------------ the file
@@ -143,6 +146,78 @@ def test_held_out_scores_and_passes_are_those_of_a_fit_without_the_conversation(
         assert (result.passes[test] == (reference.score(matrix[test]) >= threshold)).all()
 
 
+def test_passes_at_other_shares_use_thresholds_from_the_conversations_fitted_on(turns):
+    parts = ("model",)
+    result = held_out(turns, parts, shares=(0.2, 0.5))
+    matrix = design(turns, parts)
+    assert set(result.passes_at) == {0.2, 0.5}
+    for fold in result.folds:
+        test = turns.conversations == fold
+        reference = Classifier().fit(matrix, turns.labels, ~test)
+        for share in (0.2, 0.5):
+            threshold = np.quantile(reference.score(matrix[~test]), 1 - share)
+            assert (result.passes_at[share][test] == (reference.score(matrix[test]) >= threshold)).all()
+    # About that share passes on conversations not seen, and a larger share passes more.
+    assert pass_rate(turns, result.passes_at[0.2]).mean() == pytest.approx(0.2, abs=0.08)
+    assert (result.passes_at[0.5] >= result.passes_at[0.2]).all()
+    assert held_out(turns, parts).passes_at == {}
+
+
+def test_a_score_at_the_threshold_passes(turns):
+    from dataclasses import replace
+
+    # A vector that says nothing gives every turn the same score, which is then the threshold itself.
+    blank = replace(turns, vectors={"model": np.zeros((len(turns), 3))})
+    result = held_out(blank, ("model",), shares=(0.3,))
+    assert result.passes.all() and result.passes_at[0.3].all()
+
+
+def test_a_threshold_for_a_share_passes_that_share_and_a_whole_block_of_ties():
+    scores = np.arange(100.0)
+    assert (scores >= threshold_for_share(scores, 0.3)).mean() == pytest.approx(0.30, abs=0.01)
+    # A score with two values cannot pass three in ten: it passes the upper half or everything.
+    two = np.repeat([0.0, 1.0], 50)
+    assert (two >= threshold_for_share(two, 0.3)).mean() == 0.5
+
+
+def test_standardising_uses_the_rows_fitted_on_and_makes_the_scale_of_an_input_irrelevant(turns):
+    parts = ("model", "length")
+    matrix = design(turns, parts)
+    rows = turns.conversations != "conversation-0"
+    fitted = Classifier(standardise=True).fit(matrix, turns.labels, rows)
+    assert fitted.centre == pytest.approx(matrix[rows].mean(axis=0))
+    assert fitted.spread == pytest.approx(matrix[rows].std(axis=0))
+    # The same input in other units: nothing changes when it is standardised, and something does when it is not.
+    stretched = matrix.copy()
+    stretched[:, -1] *= 100
+    again = Classifier(standardise=True).fit(stretched, turns.labels, rows)
+    assert again.score(stretched) == pytest.approx(fitted.score(matrix), abs=1e-6)
+    plain, plain_stretched = (
+        Classifier().fit(matrix, turns.labels, rows),
+        Classifier().fit(stretched, turns.labels, rows),
+    )
+    assert not np.allclose(plain.score(matrix), plain_stretched.score(stretched), atol=1e-3)
+    # A column that is the same in every row does not divide by zero.
+    flat = np.column_stack([matrix, np.ones(len(matrix))])
+    assert np.isfinite(Classifier(standardise=True).fit(flat, turns.labels, rows).score(flat)).all()
+
+
+def test_of_the_top_turns_ties_pass_in_proportion():
+    labels = np.array([True, True, False, False, True, False])
+    scores = np.array([3.0, 2.0, 2.0, 1.0, 1.0, 1.0])
+    # One turn: the top one, cited. Two: one of the two tied at 2, of which one is cited.
+    assert expected_recall_of_the_top(labels, scores, 0) == 0.0
+    assert expected_recall_of_the_top(labels, scores, 1) == pytest.approx(1 / 3)
+    assert expected_recall_of_the_top(labels, scores, 2) == pytest.approx(1.5 / 3)
+    assert expected_recall_of_the_top(labels, scores, 3) == pytest.approx(2 / 3)
+    assert expected_recall_of_the_top(labels, scores, 4) == pytest.approx((2 + 1 / 3) / 3)
+    assert expected_recall_of_the_top(labels, scores, 6) == pytest.approx(1.0)
+    # It is what random orders give on average.
+    rng = np.random.default_rng(0)
+    drawn = [labels[np.lexsort((rng.random(6), -scores))[:4]].sum() / 3 for _ in range(4000)]
+    assert np.mean(drawn) == pytest.approx((2 + 1 / 3) / 3, abs=0.01)
+
+
 def test_the_threshold_passes_the_share_of_turns_the_gate_passes():
     scores = np.arange(100.0)
     gate = np.arange(100) < 30
@@ -235,6 +310,35 @@ def test_the_measures_are_taken_conversation_by_conversation():
     assert precision(turns, np.zeros(8, dtype=bool)).tolist() == [0.0, 0.0]
     # Against other labels, when asked.
     assert auroc(turns, scores, ~labels).tolist() == [0.0, 0.25]
+    # A coarse score at the number of turns another gate passes in each conversation: three in a, one in b.
+    coarse = np.array([1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 0.0])
+    assert recall_at_the_same_number(turns, coarse, passes) == pytest.approx([1.0, (1 * 1 / 2) / 2])
+
+
+def test_the_average_precision_puts_tied_scores_in_a_random_order():
+    from sklearn.metrics import average_precision_score
+
+    from salience.data import Turns
+
+    labels = np.array([True, False, True, False, False, True, False, False])
+    turns = Turns(
+        labels=labels,
+        salience=np.zeros(8),
+        gate=labels,
+        words=np.ones(8),
+        vectors={},
+        conversations=np.array(["a"] * 8),
+    )
+    # Without ties it is the usual figure.
+    scores = np.array([0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2])
+    assert average_precision(turns, scores)[0] == pytest.approx(average_precision_score(labels, scores))
+    # A score that says the same of every turn knows nothing, and gets about the share of cited turns
+    # that a random order gets, not the single step a block of ties would count as.
+    nothing = average_precision(turns, np.zeros(8), draws=2000)[0]
+    rng = np.random.default_rng(1)
+    by_hand = np.mean([average_precision_score(labels, rng.random(8)) for _ in range(4000)])
+    assert nothing == pytest.approx(by_hand, abs=0.02)
+    assert average_precision(turns, np.zeros(8))[0] == average_precision(turns, np.zeros(8))[0]
 
 
 def test_the_classifier_to_use_is_fitted_on_every_conversation(turns, classifier_solver):

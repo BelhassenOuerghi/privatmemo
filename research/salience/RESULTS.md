@@ -8,7 +8,7 @@ Before the app sends a message to the model that extracts memories, a hand-writt
 
 - **"Worth remembering" means here: cited by the dataset.** LoCoMo, the dataset of the retrieval benchmark, comes with short statements about each speaker, written by a language model session by session, and each statement names the turn it was taken from. A turn that is cited is one an extractor found something in. 40.6% of the 5,882 turns are cited. It is not the app's own extractor, which needs a model provider to run; it stands in for one.
 - **Held out means a whole conversation.** There are 10 conversations. Each is scored by a classifier fitted on the others.
-- **Nothing was chosen on a result.** The classifiers, what each of them sees, the regularisation (scikit-learn's default, C = 1) and which of them is the candidate for the app were fixed before the first run. Other strengths of regularisation were run afterwards and are shown as such.
+- **What was fixed before the first run, and what was not.** The classifiers, what each of them sees, the regularisation (scikit-learn's default, C = 1), which of them is the candidate for the app, and the comparison at the cost of the app's gate were fixed before the first run. Two things were added after it and are marked where they appear: other settings of the candidate, and the comparison at other shares of turns passed.
 - **The length of a turn is a baseline of its own.** A classifier can look good by learning that long turns are cited more often. One classifier is given the number of words and nothing else, and every other is compared with it.
 - **These are turns of two characters chatting**, written by language models and checked by people. Both speakers count. A message typed to a companion may read differently.
 - **There are only 10 conversations.** Every figure is the mean over the conversations, each counted once, with a 95% interval from how they differ (Student's t with 9 degrees of freedom). A difference is taken conversation by conversation. It is called established when its interval is clear of zero by more than half a point (0.005 for an area under the curve), borderline when the interval ends within that of zero, and not established otherwise.
@@ -18,21 +18,21 @@ Before the app sends a message to the model that extracts memories, a hand-writt
 
 |  |  |
 | --- | --- |
-| Data | Every turn of LoCoMo (revision `3eb6f2c585f5`), as bare text, with a shared picture as its caption: 5,882 turns in 10 conversations. For each, the app's own score and gate, the number of words, and the vectors of the sentence model and of the hashing embedder. Written by `pnpm benchmark:features`, with the app's own code. |
+| Data | Every turn of LoCoMo (revision `3eb6f2c585f5`), as bare text, with a shared picture as its caption: 5,882 turns in 10 conversations. For each, the app's own score and gate, the number of words, and the vectors of the app's sentence model (all-MiniLM-L6-v2 in its 8-bit quantised export) and of its hashing embedder. Written by `pnpm benchmark:features`, with the app's own code. |
 | Label | Whether one of the dataset's observations cites the turn. |
-| Classifiers | The app's hand-written score, as it is. And four logistic regressions: on the number of words alone (its logarithm), on the hashing vector, on the sentence vector, and on the sentence vector with the number of words. The one on the sentence vector alone is the candidate: the app computes that vector for every message anyway. |
-| Ranking | The area under the ROC curve: the chance that a cited turn is scored above one that is not; 0.5 is a coin. And the average precision, for which a score that knows nothing gets the share of cited turns. |
-| As a gate | The app's gate passes a certain share of turns. Each learned classifier gets the threshold that passes the same share on the conversations it was fitted on, and is then measured on the one left out: what share it passes there, and how many of the cited turns are among them. |
+| Classifiers | The app's hand-written score, as it is. And four logistic regressions: on the number of words alone (its logarithm), on the hashing vector, on the sentence vector, and on the sentence vector with the number of words. The one on the sentence vector alone is the candidate: the app computes that vector for every message anyway. The inputs are used as they are, not standardised. |
+| Ranking | The area under the ROC curve: the chance that a cited turn is scored above one that is not; 0.5 is a coin, and two turns with the same score count as half. And the average precision, for which a score that knows nothing gets the share of cited turns; turns with the same score are put in a random order, averaged over 20 orders. The hand-written score has few values, so many ties. |
+| As a gate | The app's gate passes a certain share of turns. Each learned classifier gets the threshold that passes the same share on the conversations it was fitted on, and is then measured on the one left out. The share it passes there is close to the gate's and not equal to it, so both are shown. |
 
 ## How well each ranks the turns
 
 | Classifier | Area under the ROC curve | Average precision |
 | --- | --- | --- |
 | Sentence model vector and length | 0.791 (0.774 to 0.808) | 0.717 (0.693 to 0.742) |
-| Length only | 0.760 (0.741 to 0.779) | 0.682 (0.654 to 0.711) |
+| Length only | 0.760 (0.741 to 0.779) | 0.687 (0.658 to 0.715) |
 | Sentence model vector | 0.750 (0.739 to 0.761) | 0.662 (0.638 to 0.686) |
 | Word hashing vector | 0.749 (0.730 to 0.768) | 0.666 (0.638 to 0.695) |
-| The app's hand-written score | 0.723 (0.701 to 0.746) | 0.584 (0.557 to 0.611) |
+| The app's hand-written score | 0.723 (0.701 to 0.746) | 0.630 (0.603 to 0.657) |
 
 A coin gets 0.500 and 0.406.
 
@@ -60,6 +60,35 @@ Of all turns, the share that passes is what the gate costs: each one that passes
 | Sentence model vector | 57.2% (52.5% to 61.8%) | 77.9% (72.9% to 82.9%) | 55.6% (53.1% to 58.1%) | -3.2 (-9.9 to +3.5), no |
 | Word hashing vector | 57.0% (54.5% to 59.4%) | 78.4% (75.1% to 81.8%) | 56.0% (53.8% to 58.2%) | -2.7 (-8.4 to +3.0), no |
 
+## As a gate, at other costs
+
+Added after the first results: the comparison above is at one share of turns only. The hand-written score has 8 values. Used as a gate at each of them, it passes:
+
+| Score at least | 0.95 | 0.85 | 0.55 | 0.45 | 0.2 | 0.15 | 0.1 | 0 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Of all turns, passes | 0.6% | 5.2% | 11.1% | 58.8% | 59.6% | 59.8% | 98.0% | 100.0% |
+| Of the cited turns, passes | 1.1% | 9.4% | 21.9% | 81.1% | 82.1% | 82.2% | 99.6% | 100.0% |
+
+It cannot be set to a share in between. To compare with it there all the same, each learned classifier gets the threshold that passes a given share of turns on the conversations it was fitted on, and the hand-written score is measured at the number of turns the classifier passes in the conversation left out, with a random order among the turns it scores the same. Cited turns passed, in points, the classifier against the hand-written score:
+
+| Classifier | 20% of turns | 30% of turns | 40% of turns | 50% of turns |
+| --- | --- | --- | --- | --- |
+| Sentence model vector and length | +5.1 (+3.5 to +6.7) | +7.4 (+5.5 to +9.2) | +7.2 (+4.3 to +10.2) | +6.0 (+2.3 to +9.7) |
+| Length only | +2.8 (+0.6 to +5.0) | +4.1 (+1.2 to +7.0) | +3.5 (-0.0 to +7.1) | +2.8 (-0.0 to +5.6) |
+| Sentence model vector | +1.8 (+0.0 to +3.6) | +3.7 (+1.9 to +5.4) | +3.4 (+0.4 to +6.5) | +2.4 (-0.3 to +5.2) |
+| Word hashing vector | +1.8 (+0.5 to +3.0) | +3.3 (+1.8 to +4.8) | +3.0 (+1.2 to +4.8) | +1.4 (-0.7 to +3.5) |
+
+Is the difference established?
+
+| Classifier | 20% of turns | 30% of turns | 40% of turns | 50% of turns |
+| --- | --- | --- | --- | --- |
+| Sentence model vector and length | ahead | ahead | ahead | ahead |
+| Length only | ahead | ahead | borderline | borderline |
+| Sentence model vector | borderline | ahead | borderline | borderline |
+| Word hashing vector | ahead | ahead | ahead | no |
+
+For scale, the candidate passes 30.6%, 45.9%, 58.0%, 70.5% of the cited turns at those shares, against 81.1% for the app's gate at the share it passes today.
+
 ## Checks
 
 All on the candidate, the classifier on the sentence vector. Area under the ROC curve; the shuffles are repeated with 5 seeds and averaged.
@@ -70,19 +99,23 @@ All on the candidate, the classifier on the sentence vector. Area under the ROC 
 
 ## Other settings
 
-The regularisation was fixed before the first run. These were run afterwards, on the candidate, to show how much the result depends on it. Neither was used to choose anything.
+The regularisation was fixed before the first run. These were run afterwards, on the candidate, to show how much the result depends on it. None was used to choose anything. A sentence vector has length 1, so each of its coordinates is small, and a given C holds its weights back more than it would the weight of a larger input. The last row puts every input on the same footing first, with the mean and spread of the conversations fitted on.
 
-| C | Area under the ROC curve |
-| --- | --- |
-| 1 (as reported) | 0.750 |
-| 0.1 | 0.730 |
-| 10 | 0.750 |
+| Setting | Area under the ROC curve | Against the app's hand-written score | Established? |
+| --- | --- | --- | --- |
+| C = 1 (as reported) | 0.750 | +0.027 (+0.009 to +0.044) | ahead |
+| C = 0.01 | 0.698 | -0.026 (-0.045 to -0.007) | behind |
+| C = 0.1 | 0.730 | +0.007 (-0.012 to +0.025) | no |
+| C = 10 | 0.750 | +0.026 (+0.010 to +0.043) | ahead |
+| C = 100 | 0.745 | +0.022 (+0.004 to +0.040) | borderline |
+| C = 1, inputs standardised | 0.765 | +0.042 (+0.027 to +0.056) | ahead |
 
 ## What this shows, and what it does not
 
-- **The classifier on the sentence vector ranks turns better than the app's hand-written score.** The area under the curve is 0.750 against 0.723: +0.027 (+0.009 to +0.044, established).
-- **It is not shown to see more than the length of a turn.** Against a classifier that is given only the number of words, it is -0.010 (-0.027 to +0.007, not established). The length alone gets 0.760, and against it the hand-written score is -0.037 (-0.061 to -0.013, established). Length carries a good deal here because cited turns are longer: 34 words on average against 20.
-- **At the same cost as the app's gate, it is not shown to let more of the cited turns through, or fewer.** The gate passes 58.8% of all turns and 81.1% of the cited ones. With its threshold set to pass the same share on the conversations it was fitted on, the classifier passes 57.2% of the turns of a conversation it has not seen and 77.9% of the cited ones: -3.2 (-9.9 to +3.5, not established) points.
+- **The classifier on the sentence vector ranks turns better than the app's hand-written score.** The area under the curve is 0.750 against 0.723: +0.027 (+0.009 to +0.044, established). That depends on the setting: with C = 0.01 it is behind, with C = 0.1 it is not established, with C = 100 it is borderline.
+- **It is not shown to rank better than the length of a turn alone, or worse.** Against a classifier that is given only the number of words, it is -0.010 (-0.027 to +0.007, not established). The length alone gets 0.760, and against it the hand-written score is -0.037 (-0.061 to -0.013, established). The vector does carry something the length does not: with the length added, it is +0.031 (+0.021 to +0.041, established) against the length alone. Length says this much here because cited turns are longer: 34 words on average against 20.
+- **At the cost of the app's gate, it is not shown to let more of the cited turns through, or fewer.** The gate passes 58.8% of all turns and 81.1% of the cited ones. With its threshold set to pass the same share on the conversations it was fitted on, the classifier passes 57.2% of the turns of a conversation it has not seen and 77.9% of the cited ones: -3.2 (-9.9 to +3.5, not established) points.
 - **The best at ranking is another one: sentence model vector and length.** Its area under the curve is 0.791: +0.067 (+0.051 to +0.084, established) against the hand-written score and +0.031 (+0.021 to +0.041, established) against the length alone. As a gate at the app's cost it passes 82.7% of the cited turns, which against the app's gate is +1.6 (-3.1 to +6.3, not established) points.
-- **So nothing here is a reason to replace the app's gate.** A learned score ranks the turns better over the whole range, but the gate works at one point of that range, and at that point none of the learned classifiers is shown to let more of the cited turns through.
+- **Set to pass fewer turns, it lets through more of the cited ones than the hand-written score can, at some shares and not at others.** This comparison was added after the first results. The hand-written score has 8 values, so as a gate it can pass 0.6%, 5.2%, 11.1%, 58.8%, 59.6%, 59.8%, 98.0%, 100.0% of turns and nothing in between; the widest gap is from 11.1% to 58.8%. To compare elsewhere, it is given a random order among the turns it scores the same. In points of the cited turns passed, the candidate against it is +1.8 (+0.0 to +3.6, borderline) at 20%, +3.7 (+1.9 to +5.4, established) at 30%, +3.4 (+0.4 to +6.5, borderline) at 40%, +2.4 (-0.3 to +5.2, borderline) at 50%. Sentence model vector and length is +5.1 (+3.5 to +6.7, established) at 20%, +7.4 (+5.5 to +9.2, established) at 30%, +7.2 (+4.3 to +10.2, established) at 40%, +6.0 (+2.3 to +9.7, established) at 50%.
+- **So at the share of turns the gate passes today, nothing here is a reason to replace it. To pass fewer, a learned score is the way.** At today's share none of the learned classifiers is shown to let more of the cited turns through. Below it, the hand-written score has no setting of its own until 11.1%, and a learned score lets more of the cited turns through than the hand-written one given a random order. Passing fewer turns also loses cited ones, whichever score decides. Whether that is wanted is a question about the app's daily quota, not about the classifier.
 - **What it does not show:** which gate is the better one for the app. The labels are another extractor's choices on another kind of text. The app's extractor keeps what a person says about themselves to a companion; the dataset's observations were written about both sides of a chat between two characters, and cite a large share of all turns. Whether the result carries over needs messages of the app's own kind, labelled by the app's own extractor, which needs a model provider. Until then the hand-written score stays in the app.
