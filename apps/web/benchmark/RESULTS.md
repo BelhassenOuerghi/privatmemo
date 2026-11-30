@@ -6,7 +6,7 @@ How well do the retrieval methods available to the app find the turns of a long 
 
 ## Read this first
 
-- **This measures retrieval over raw conversation turns.** It does not measure the app's memory as a whole: the app stores short statements extracted from messages, not the messages themselves, and extraction needs a language model that this run does not use. It does not measure whether a model then answers correctly either. Both are later steps.
+- **This measures retrieval over raw conversation turns, and in a section of its own over statements extracted from them.** The app stores short statements that a language model extracts from messages, not the messages themselves. The statements searched here are the ones the dataset comes with, not the app's: the app's own extractor needs a model provider that this run does not use. Whether a model then answers correctly from what was found is not measured either. Both are later steps.
 - **The conversations are between two people**, not between a person and an assistant, so they are longer and more balanced than what the app sees.
 - **Ten conversations.** The 1533 questions are not independent: questions about one conversation tend to succeed or fail together. The intervals below are 95% intervals that take the ten conversations as the units, which is why they are wide.
 - **One thing was chosen after seeing results on this data:** each turn is searched with the name of its speaker in front. A section below says why and shows both ways. With the bare text the sentence model does worse against BM25, not better.
@@ -36,39 +36,42 @@ Trick questions ask about something that did not happen. They are reported separ
 
 ## The methods
 
-| Method                       | What it is                                                                                                                               |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Recent turns                 | No retrieval: the last turns of the conversation, newest first. What a sliding window of history gives.                                  |
-| Word hashing                 | Nearest turns by cosine similarity with the app's fallback embedder (`hash-384-v1`).                                                     |
-| BM25                         | The standard word-matching baseline (Okapi BM25, k1 1.2, b 0.75), over single turns.                                                     |
-| Sentence model               | Nearest turns by cosine similarity with all-MiniLM-L6-v2, the model the app runs in the browser.                                         |
-| Sentence model, with recency | The app's own ranking formula on raw turns: 0.5 × relevance + 0.2 × recency + 0.3 × importance, with the same importance for every turn. |
-| BM25 + sentence model        | The two rankings combined by reciprocal rank fusion (k = 60).                                                                            |
+| Method                              | What it is                                                                                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Recent turns                        | No retrieval: the last turns of the conversation, newest first. What a sliding window of history gives.                                  |
+| Word hashing                        | Nearest turns by cosine similarity with the app's fallback embedder (`hash-384-v1`).                                                     |
+| BM25                                | The standard word-matching baseline (Okapi BM25, k1 1.2, b 0.75), over single turns.                                                     |
+| Sentence model                      | Nearest turns by cosine similarity with all-MiniLM-L6-v2, the model the app runs in the browser.                                         |
+| Sentence model, with recency        | The app's own ranking formula on raw turns: 0.5 × relevance + 0.2 × recency + 0.3 × importance, with the same importance for every turn. |
+| BM25 + sentence model               | The two rankings combined by reciprocal rank fusion (k = 60).                                                                            |
+| BM25 + sentence model, scores added | The two scores, each standardised over the turns of the conversation, added with equal weights. Nothing is fitted.                       |
 
 ## Results on the 1533 answerable questions
 
 A question counts as answered at k when **all** the turns that hold its answer are among the top k. "Any" is the weaker reading: at least one of them is.
 
-| Method                       | All in top 10          | Any in top 10          | Mean reciprocal rank |
-| ---------------------------- | ---------------------- | ---------------------- | -------------------- |
-| Recent turns                 | 0.9% (0.2% to 1.6%)    | 1.1% (0.2% to 2.0%)    | 0.010                |
-| Word hashing                 | 31.0% (27.8% to 34.2%) | 38.1% (34.3% to 41.9%) | 0.227                |
-| BM25                         | 52.1% (50.3% to 53.8%) | 63.6% (61.2% to 66.0%) | 0.426                |
-| Sentence model               | 40.8% (35.4% to 46.1%) | 51.1% (45.8% to 56.3%) | 0.295                |
-| Sentence model, with recency | 16.8% (13.7% to 19.8%) | 21.5% (18.5% to 24.5%) | 0.125                |
-| BM25 + sentence model        | 51.6% (47.4% to 55.8%) | 64.3% (60.2% to 68.4%) | 0.396                |
+| Method                              | All in top 10          | Any in top 10          | Mean reciprocal rank |
+| ----------------------------------- | ---------------------- | ---------------------- | -------------------- |
+| Recent turns                        | 0.9% (0.2% to 1.6%)    | 1.1% (0.2% to 2.0%)    | 0.010                |
+| Word hashing                        | 31.0% (27.8% to 34.2%) | 38.1% (34.3% to 41.9%) | 0.227                |
+| BM25                                | 52.1% (50.3% to 53.8%) | 63.6% (61.2% to 66.0%) | 0.426                |
+| Sentence model                      | 40.8% (35.4% to 46.1%) | 51.1% (45.8% to 56.3%) | 0.295                |
+| Sentence model, with recency        | 16.8% (13.7% to 19.8%) | 21.5% (18.5% to 24.5%) | 0.125                |
+| BM25 + sentence model               | 51.6% (47.4% to 55.8%) | 64.3% (60.2% to 68.4%) | 0.396                |
+| BM25 + sentence model, scores added | 55.7% (53.2% to 58.2%) | 68.6% (65.7% to 71.6%) | 0.457                |
 
 At each cut (all turns that hold the answer in the top k). The app itself uses the top 4.
 
-| Method                            | k = 1   | k = 4   | k = 10  | k = 20   | k = 50   |
-| --------------------------------- | ------- | ------- | ------- | -------- | -------- |
-| Recent turns                      | 0.0%    | 0.1%    | 0.9%    | 2.2%     | 7.0%     |
-| Word hashing                      | 12.5%   | 22.8%   | 31.0%   | 37.8%    | 49.2%    |
-| BM25                              | 26.0%   | 42.5%   | 52.1%   | 58.6%    | 66.0%    |
-| Sentence model                    | 14.4%   | 29.5%   | 40.8%   | 49.4%    | 61.7%    |
-| Sentence model, with recency      | 5.3%    | 11.9%   | 16.8%   | 23.7%    | 38.0%    |
-| BM25 + sentence model             | 20.9%   | 40.3%   | 51.6%   | 60.8%    | 73.3%    |
-| _The most any method could reach_ | _73.3%_ | _97.3%_ | _99.7%_ | _100.0%_ | _100.0%_ |
+| Method                              | k = 1   | k = 4   | k = 10  | k = 20   | k = 50   |
+| ----------------------------------- | ------- | ------- | ------- | -------- | -------- |
+| Recent turns                        | 0.0%    | 0.1%    | 0.9%    | 2.2%     | 7.0%     |
+| Word hashing                        | 12.5%   | 22.8%   | 31.0%   | 37.8%    | 49.2%    |
+| BM25                                | 26.0%   | 42.5%   | 52.1%   | 58.6%    | 66.0%    |
+| Sentence model                      | 14.4%   | 29.5%   | 40.8%   | 49.4%    | 61.7%    |
+| Sentence model, with recency        | 5.3%    | 11.9%   | 16.8%   | 23.7%    | 38.0%    |
+| BM25 + sentence model               | 20.9%   | 40.3%   | 51.6%   | 60.8%    | 73.3%    |
+| BM25 + sentence model, scores added | 27.1%   | 47.4%   | 55.7%   | 63.3%    | 72.6%    |
+| _The most any method could reach_   | _73.3%_ | _97.3%_ | _99.7%_ | _100.0%_ | _100.0%_ |
 
 The last row is the share of questions that have no more than k turns of evidence. A question with more cannot be answered at that cut by any method, so the first columns are low by construction for questions that need several turns.
 
@@ -76,83 +79,166 @@ The last row is the share of questions that have no more than k turns of evidenc
 
 The difference to BM25 in percentage points, on the same questions, for "all in top k". The difference is taken question by question before the interval is computed, so these intervals are much narrower than the ones above would suggest. A difference whose interval includes zero is not established by this data.
 
-| Method                       | k = 1                  | k = 4                  | k = 10                 | k = 20                 | k = 50                 |
-| ---------------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
-| Recent turns                 | -26.0 (-27.7 to -24.4) | -42.3 (-44.1 to -40.6) | -51.1 (-53.1 to -49.2) | -56.4 (-58.3 to -54.4) | -59.0 (-62.7 to -55.3) |
-| Word hashing                 | -13.6 (-14.9 to -12.3) | -19.6 (-22.8 to -16.4) | -21.1 (-25.4 to -16.8) | -20.8 (-23.4 to -18.2) | -16.8 (-19.4 to -14.2) |
-| Sentence model               | -11.7 (-14.2 to -9.1)  | -12.9 (-17.6 to -8.2)  | -11.3 (-16.4 to -6.2)  | -9.2 (-14.6 to -3.8)   | -4.3 (-10.9 to +2.3)   |
-| Sentence model, with recency | -20.7 (-22.5 to -18.9) | -30.5 (-33.4 to -27.7) | -35.3 (-38.8 to -31.8) | -34.8 (-38.8 to -30.9) | -28.0 (-33.9 to -22.2) |
-| BM25 + sentence model        | -5.2 (-6.7 to -3.6)    | -2.2 (-6.0 to +1.7)    | -0.5 (-4.5 to +3.5)    | +2.2 (-0.7 to +5.1)    | +7.2 (+4.8 to +9.7)    |
+| Method                              | k = 1                  | k = 4                  | k = 10                 | k = 20                 | k = 50                 |
+| ----------------------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
+| Recent turns                        | -26.0 (-27.7 to -24.4) | -42.3 (-44.1 to -40.6) | -51.1 (-53.1 to -49.2) | -56.4 (-58.3 to -54.4) | -59.0 (-62.7 to -55.3) |
+| Word hashing                        | -13.6 (-14.9 to -12.3) | -19.6 (-22.8 to -16.4) | -21.1 (-25.4 to -16.8) | -20.8 (-23.4 to -18.2) | -16.8 (-19.4 to -14.2) |
+| Sentence model                      | -11.7 (-14.2 to -9.1)  | -12.9 (-17.6 to -8.2)  | -11.3 (-16.4 to -6.2)  | -9.2 (-14.6 to -3.8)   | -4.3 (-10.9 to +2.3)   |
+| Sentence model, with recency        | -20.7 (-22.5 to -18.9) | -30.5 (-33.4 to -27.7) | -35.3 (-38.8 to -31.8) | -34.8 (-38.8 to -30.9) | -28.0 (-33.9 to -22.2) |
+| BM25 + sentence model               | -5.2 (-6.7 to -3.6)    | -2.2 (-6.0 to +1.7)    | -0.5 (-4.5 to +3.5)    | +2.2 (-0.7 to +5.1)    | +7.2 (+4.8 to +9.7)    |
+| BM25 + sentence model, scores added | +1.0 (-0.2 to +2.3)    | +5.0 (+2.5 to +7.4)    | +3.7 (+1.3 to +6.1)    | +4.8 (+2.9 to +6.6)    | +6.6 (+4.7 to +8.5)    |
 
 Which of these are established, by cut:
 
-| Method                       | k = 1 | k = 4 | k = 10 | k = 20 | k = 50 |
-| ---------------------------- | ----- | ----- | ------ | ------ | ------ |
-| Recent turns                 | worse | worse | worse  | worse  | worse  |
-| Word hashing                 | worse | worse | worse  | worse  | worse  |
-| Sentence model               | worse | worse | worse  | worse  | no     |
-| Sentence model, with recency | worse | worse | worse  | worse  | worse  |
-| BM25 + sentence model        | worse | no    | no     | no     | better |
+| Method                              | k = 1 | k = 4  | k = 10 | k = 20 | k = 50 |
+| ----------------------------------- | ----- | ------ | ------ | ------ | ------ |
+| Recent turns                        | worse | worse  | worse  | worse  | worse  |
+| Word hashing                        | worse | worse  | worse  | worse  | worse  |
+| Sentence model                      | worse | worse  | worse  | worse  | no     |
+| Sentence model, with recency        | worse | worse  | worse  | worse  | worse  |
+| BM25 + sentence model               | worse | no     | no     | no     | better |
+| BM25 + sentence model, scores added | no    | better | better | better | better |
 
 ## Why the speaker is part of the turn
 
 The first run of this benchmark searched the bare text of each turn, and the sentence model did no better than word hashing. Looking at what it retrieved showed why. A question names a person, as in "When did Ada join the choir?". The turn that answers it is in the first person and does not: "I joined a choir yesterday". The model was drawn to turns in which the other person addresses Ada by name. (These two sentences are made up to show the pattern; they are not from the dataset.) Putting the speaker in front of each turn is the usual way to index a dialogue, the dataset's own retrieval code does it, and it is what the tables above use. Both are shown here, for "all in top 10", so the size of the effect is on record. The choice was made after seeing results on this same data, which is one more reason to read the numbers as a comparison of methods and not as a score.
 
-| Method                       | With the speaker | Text only | Effect of the speaker | Against BM25, with the speaker | Against BM25, text only |
-| ---------------------------- | ---------------- | --------- | --------------------- | ------------------------------ | ----------------------- |
-| Recent turns                 | 0.9%             | 0.9%      | +0.0 (+0.0 to +0.0)   | -51.1 (-53.1 to -49.2)         | -47.3 (-49.4 to -45.1)  |
-| Word hashing                 | 31.0%            | 28.1%     | +2.9 (+0.1 to +5.6)   | -21.1 (-25.4 to -16.8)         | -20.1 (-24.2 to -16.0)  |
-| BM25                         | 52.1%            | 48.2%     | +3.8 (+2.5 to +5.1)   |                                |                         |
-| Sentence model               | 40.8%            | 28.6%     | +12.1 (+3.2 to +21.1) | -11.3 (-16.4 to -6.2)          | -19.6 (-29.4 to -9.8)   |
-| Sentence model, with recency | 16.8%            | 14.9%     | +1.8 (+0.1 to +3.5)   | -35.3 (-38.8 to -31.8)         | -33.3 (-37.9 to -28.6)  |
-| BM25 + sentence model        | 51.6%            | 42.7%     | +8.9 (+3.0 to +14.8)  | -0.5 (-4.5 to +3.5)            | -5.5 (-10.9 to -0.2)    |
+| Method                              | With the speaker | Text only | Effect of the speaker | Against BM25, with the speaker | Against BM25, text only |
+| ----------------------------------- | ---------------- | --------- | --------------------- | ------------------------------ | ----------------------- |
+| Recent turns                        | 0.9%             | 0.9%      | +0.0 (+0.0 to +0.0)   | -51.1 (-53.1 to -49.2)         | -47.3 (-49.4 to -45.1)  |
+| Word hashing                        | 31.0%            | 28.1%     | +2.9 (+0.1 to +5.6)   | -21.1 (-25.4 to -16.8)         | -20.1 (-24.2 to -16.0)  |
+| BM25                                | 52.1%            | 48.2%     | +3.8 (+2.5 to +5.1)   |                                |                         |
+| Sentence model                      | 40.8%            | 28.6%     | +12.1 (+3.2 to +21.1) | -11.3 (-16.4 to -6.2)          | -19.6 (-29.4 to -9.8)   |
+| Sentence model, with recency        | 16.8%            | 14.9%     | +1.8 (+0.1 to +3.5)   | -35.3 (-38.8 to -31.8)         | -33.3 (-37.9 to -28.6)  |
+| BM25 + sentence model               | 51.6%            | 42.7%     | +8.9 (+3.0 to +14.8)  | -0.5 (-4.5 to +3.5)            | -5.5 (-10.9 to -0.2)    |
+| BM25 + sentence model, scores added | 55.7%            | 49.7%     | +6.0 (+3.5 to +8.5)   | +3.7 (+1.3 to +6.1)            | +1.5 (-1.1 to +4.1)     |
 
 ## By kind of question
 
 All turns that hold the answer in the top 10. No intervals are given here: the smallest group has 92 questions, so a single question moves its figure by about a percentage point.
 
-| Method                       | Several turns needed | About time | Needs outside knowledge | One turn is enough |
-| ---------------------------- | -------------------- | ---------- | ----------------------- | ------------------ |
-| Recent turns                 | 0.0%                 | 0.9%       | 1.1%                    | 1.2%               |
-| Word hashing                 | 3.2%                 | 40.5%      | 8.7%                    | 39.0%              |
-| BM25                         | 11.8%                | 65.7%      | 16.3%                   | 64.2%              |
-| Sentence model               | 8.9%                 | 47.7%      | 17.4%                   | 51.3%              |
-| Sentence model, with recency | 2.1%                 | 19.0%      | 4.3%                    | 22.1%              |
-| BM25 + sentence model        | 14.6%                | 64.8%      | 17.4%                   | 62.6%              |
+| Method                              | Several turns needed | About time | Needs outside knowledge | One turn is enough |
+| ----------------------------------- | -------------------- | ---------- | ----------------------- | ------------------ |
+| Recent turns                        | 0.0%                 | 0.9%       | 1.1%                    | 1.2%               |
+| Word hashing                        | 3.2%                 | 40.5%      | 8.7%                    | 39.0%              |
+| BM25                                | 11.8%                | 65.7%      | 16.3%                   | 64.2%              |
+| Sentence model                      | 8.9%                 | 47.7%      | 17.4%                   | 51.3%              |
+| Sentence model, with recency        | 2.1%                 | 19.0%      | 4.3%                    | 22.1%              |
+| BM25 + sentence model               | 14.6%                | 64.8%      | 17.4%                   | 62.6%              |
+| BM25 + sentence model, scores added | 15.4%                | 67.6%      | 20.7%                   | 68.5%              |
 
 ## Trick questions
 
 The 446 questions about something that did not happen. The dataset still names turns for them: the ones a careless reader would be misled by. Finding those turns is not success, and not finding them is not failure, so these numbers are given for completeness only.
 
-| Method                       | Any in top 10 |
-| ---------------------------- | ------------- |
-| Recent turns                 | 1.1%          |
-| Word hashing                 | 30.9%         |
-| BM25                         | 66.1%         |
-| Sentence model               | 35.7%         |
-| Sentence model, with recency | 17.3%         |
-| BM25 + sentence model        | 53.8%         |
+| Method                              | Any in top 10 |
+| ----------------------------------- | ------------- |
+| Recent turns                        | 1.1%          |
+| Word hashing                        | 30.9%         |
+| BM25                                | 66.1%         |
+| Sentence model                      | 35.7%         |
+| Sentence model, with recency        | 17.3%         |
+| BM25 + sentence model               | 53.8%         |
+| BM25 + sentence model, scores added | 68.6%         |
+
+## Searching extracted statements instead of turns
+
+The app does not search what was said. It searches short statements that a language model extracted from it. The dataset has something of that kind: 2541 statements about the speakers, written by a language model from each session, each naming the turn it was taken from. That is 254 per conversation, of 15 words each on average, where a turn has 26. This section searches those statements with the same methods. They are the dataset's, not the app's: the app's own extractor needs a model provider and was not run.
+
+A statement is searched as it is written, in the third person and with the name of the person it is about. A question counts as answered at k when all the turns that hold its answer are among the turns the top k statements were taken from.
+
+Extraction loses something before any search starts. For 74.2% of the answerable questions every turn that holds the answer was made into a statement. For the rest no ranking of statements can succeed. They count as failures here, because that loss is part of what searching statements costs. The last row says how many questions could be answered at each cut at all.
+
+| Method                              | k = 1   | k = 4   | k = 10  | k = 20  | k = 50  |
+| ----------------------------------- | ------- | ------- | ------- | ------- | ------- |
+| Recent turns                        | 0.2%    | 1.1%    | 2.7%    | 5.4%    | 13.8%   |
+| Word hashing                        | 26.7%   | 40.5%   | 48.1%   | 52.6%   | 59.6%   |
+| BM25                                | 30.7%   | 43.7%   | 50.0%   | 54.3%   | 59.7%   |
+| Sentence model                      | 30.3%   | 46.4%   | 54.3%   | 59.8%   | 66.1%   |
+| Sentence model, with recency        | 11.9%   | 20.5%   | 30.7%   | 41.1%   | 57.0%   |
+| BM25 + sentence model               | 32.0%   | 47.4%   | 54.8%   | 59.7%   | 65.1%   |
+| BM25 + sentence model, scores added | 33.9%   | 47.2%   | 54.9%   | 59.5%   | 65.8%   |
+| _The most any method could reach_   | _60.2%_ | _73.6%_ | _74.2%_ | _74.2%_ | _74.2%_ |
+
+With intervals, at the top 4 and the top 10:
+
+| Method                              | k = 4                  | k = 10                 |
+| ----------------------------------- | ---------------------- | ---------------------- |
+| Recent turns                        | 1.1% (0.5% to 1.8%)    | 2.7% (1.4% to 3.9%)    |
+| Word hashing                        | 40.5% (38.3% to 42.7%) | 48.1% (45.3% to 50.8%) |
+| BM25                                | 43.7% (41.3% to 46.1%) | 50.0% (47.0% to 53.1%) |
+| Sentence model                      | 46.4% (43.9% to 48.9%) | 54.3% (51.1% to 57.6%) |
+| Sentence model, with recency        | 20.5% (17.6% to 23.4%) | 30.7% (27.9% to 33.6%) |
+| BM25 + sentence model               | 47.4% (44.7% to 50.2%) | 54.8% (51.0% to 58.6%) |
+| BM25 + sentence model, scores added | 47.2% (44.6% to 49.7%) | 54.9% (51.3% to 58.6%) |
+
+Against the same method searching turns, in percentage points on the same questions. Above zero, the statements find more.
+
+| Method                              | k = 4                  | Established? | k = 10                 | Established? |
+| ----------------------------------- | ---------------------- | ------------ | ---------------------- | ------------ |
+| Recent turns                        | +1.0 (+0.3 to +1.7)    | better       | +1.8 (+0.9 to +2.6)    | better       |
+| Word hashing                        | +17.7 (+14.7 to +20.7) | better       | +17.1 (+12.0 to +22.2) | better       |
+| BM25                                | +1.2 (-1.0 to +3.5)    | no           | -2.0 (-4.5 to +0.5)    | no           |
+| Sentence model                      | +16.9 (+12.5 to +21.3) | better       | +13.6 (+6.8 to +20.3)  | better       |
+| Sentence model, with recency        | +8.5 (+5.2 to +11.9)   | better       | +14.0 (+10.9 to +17.0) | better       |
+| BM25 + sentence model               | +7.1 (+2.0 to +12.2)   | better       | +3.2 (-2.0 to +8.4)    | no           |
+| BM25 + sentence model, scores added | -0.3 (-3.6 to +3.1)    | no           | -0.8 (-4.5 to +3.0)    | no           |
+
+Against BM25, both searching statements:
+
+| Method                              | k = 1                  | k = 4                  | k = 10                 | k = 20                 | k = 50                 |
+| ----------------------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- | ---------------------- |
+| Recent turns                        | -30.5 (-32.9 to -28.1) | -42.6 (-44.8 to -40.3) | -47.4 (-50.8 to -43.9) | -48.9 (-53.0 to -44.8) | -45.9 (-50.3 to -41.6) |
+| Word hashing                        | -3.9 (-5.7 to -2.2)    | -3.2 (-4.2 to -2.2)    | -2.0 (-2.8 to -1.1)    | -1.7 (-2.9 to -0.5)    | -0.1 (-1.4 to +1.1)    |
+| Sentence model                      | -0.4 (-2.2 to +1.4)    | +2.7 (+0.9 to +4.5)    | +4.3 (+2.8 to +5.8)    | +5.5 (+3.4 to +7.6)    | +6.4 (+3.7 to +9.1)    |
+| Sentence model, with recency        | -18.8 (-20.8 to -16.8) | -23.2 (-26.3 to -20.1) | -19.3 (-21.7 to -16.9) | -13.2 (-17.1 to -9.4)  | -2.7 (-8.1 to +2.8)    |
+| BM25 + sentence model               | +1.3 (-0.6 to +3.2)    | +3.7 (+1.0 to +6.4)    | +4.8 (+3.4 to +6.2)    | +5.3 (+3.8 to +6.9)    | +5.4 (+3.6 to +7.2)    |
+| BM25 + sentence model, scores added | +3.3 (+2.4 to +4.2)    | +3.5 (+1.4 to +5.5)    | +4.9 (+3.4 to +6.4)    | +5.2 (+3.4 to +6.9)    | +6.1 (+4.5 to +7.7)    |
+
+Which of these are established, by cut:
+
+| Method                              | k = 1  | k = 4  | k = 10 | k = 20 | k = 50 |
+| ----------------------------------- | ------ | ------ | ------ | ------ | ------ |
+| Recent turns                        | worse  | worse  | worse  | worse  | worse  |
+| Word hashing                        | worse  | worse  | worse  | worse  | no     |
+| Sentence model                      | no     | better | better | better | better |
+| Sentence model, with recency        | worse  | worse  | worse  | worse  | no     |
+| BM25 + sentence model               | no     | better | better | better | better |
+| BM25 + sentence model, scores added | better | better | better | better | better |
+
+The app searches its memories with the sentence model alone. Against that, both searching statements, with what is established after each difference:
+
+| Method                              | k = 1                       | k = 4                      | k = 10                     | k = 20                     | k = 50                     |
+| ----------------------------------- | --------------------------- | -------------------------- | -------------------------- | -------------------------- | -------------------------- |
+| BM25                                | +0.4 (-1.4 to +2.2), no     | -2.7 (-4.5 to -0.9), worse | -4.3 (-5.8 to -2.8), worse | -5.5 (-7.6 to -3.4), worse | -6.4 (-9.1 to -3.7), worse |
+| BM25 + sentence model               | +1.7 (+0.3 to +3.0), better | +1.0 (-1.6 to +3.6), no    | +0.5 (-0.4 to +1.3), no    | -0.1 (-1.4 to +1.2), no    | -1.0 (-2.1 to +0.1), no    |
+| BM25 + sentence model, scores added | +3.7 (+1.8 to +5.5), better | +0.7 (-1.6 to +3.0), no    | +0.6 (-0.9 to +2.1), no    | -0.3 (-2.3 to +1.7), no    | -0.3 (-1.7 to +1.2), no    |
 
 ## The intervals, and a bootstrap for comparison
 
 The more common way to get an interval here is a bootstrap that resamples whole conversations. With only ten of them that interval is known to come out too narrow, which is why the tables above use Student's t instead. For "all in top 10", side by side:
 
-| Method                       | Interval used above | Bootstrap (2000 resamples, seed 1) |
-| ---------------------------- | ------------------- | ---------------------------------- |
-| Recent turns                 | 0.2% to 1.6%        | 0.4% to 1.6%                       |
-| Word hashing                 | 27.8% to 34.2%      | 28.5% to 33.7%                     |
-| BM25                         | 50.3% to 53.8%      | 50.6% to 53.5%                     |
-| Sentence model               | 35.4% to 46.1%      | 36.5% to 45.3%                     |
-| Sentence model, with recency | 13.7% to 19.8%      | 14.4% to 19.5%                     |
-| BM25 + sentence model        | 47.4% to 55.8%      | 48.1% to 55.1%                     |
+| Method                              | Interval used above | Bootstrap (2000 resamples, seed 1) |
+| ----------------------------------- | ------------------- | ---------------------------------- |
+| Recent turns                        | 0.2% to 1.6%        | 0.4% to 1.6%                       |
+| Word hashing                        | 27.8% to 34.2%      | 28.5% to 33.7%                     |
+| BM25                                | 50.3% to 53.8%      | 50.6% to 53.5%                     |
+| Sentence model                      | 35.4% to 46.1%      | 36.5% to 45.3%                     |
+| Sentence model, with recency        | 13.7% to 19.8%      | 14.4% to 19.5%                     |
+| BM25 + sentence model               | 47.4% to 55.8%      | 48.1% to 55.1%                     |
+| BM25 + sentence model, scores added | 53.2% to 58.2%      | 53.7% to 57.9%                     |
 
 The bootstrap intervals are between 0.80 and 0.85 times as wide as the ones used. The bootstrap draws at random: repeated with seeds 1, 2, 3, 4, 5, the ends of the intervals in this table move by at most 0.3 percentage points. The methods themselves, and the intervals used above, involve no randomness.
 
 ## What this shows, and what it does not
 
-- By "all in top 10", the order is: BM25 (52.1%), BM25 + sentence model (51.6%), Sentence model (40.8%), Word hashing (31.0%), Sentence model, with recency (16.8%), Recent turns (0.9%).
-- **Against BM25 at top 10:** established as better: none. Established as worse: Recent turns; Word hashing; Sentence model; Sentence model, with recency. Not distinguishable from it on this data: BM25 + sentence model.
+- By "all in top 10", the order is: BM25 + sentence model, scores added (55.7%), BM25 (52.1%), BM25 + sentence model (51.6%), Sentence model (40.8%), Word hashing (31.0%), Sentence model, with recency (16.8%), Recent turns (0.9%).
+- **Against BM25 at top 10:** established as better: BM25 + sentence model, scores added. Established as worse: Recent turns; Word hashing; Sentence model; Sentence model, with recency. Not distinguishable from it on this data: BM25 + sentence model.
 - **On these questions, plain word matching finds more than the sentence model the app uses**: 11.3 percentage points more at top 10 (6.2 to 16.4). The questions reuse the wording of the turn that answers them: 88.5% of them share at least one word with it, after dropping stop words, and on average 33.5% of a question's words occur there. That is what word matching is good at. It is the opposite of the project's own calibration set, whose messages were written to share few words with the memory. Both are true, and together they say that recall should not rely on the model alone.
 - **Whether adding the model to BM25 helps depends on how many turns are taken.** The fusion is established as worse at k = 1, not distinguishable at k = 4, k = 10, k = 20, and established as better at k = 50. At the top 4 that the app itself uses, it is not distinguishable from BM25.
 - **The recency term costs 24.0 percentage points here (20.5 to 27.6).** It is judged on a task it was not made for: in this dataset the answer is as likely to be in an old turn as in a recent one, while the app's formula assumes that recent things matter more. Whether that assumption holds for real use is not something this dataset can say, but the size of the cost is a reason to learn the weights rather than set them by hand.
-- None of this says how the app's extracted memories compare with raw turns, or how often a model would answer correctly from what was retrieved. Those need a language model and are the next steps of this stage.
+- **Adding the two scores instead of fusing the two rankings** is, against BM25 on turns, established as better at k = 4, k = 10, k = 20, k = 50, not distinguishable at k = 1, and established as worse at no cut. It needs no fitting. The learned ranker in `research/ranker` starts from this.
+- **Searching the dataset's extracted statements instead of its turns:** at the top 4, BM25 is +1.2 (-1.0 to +3.5), not distinguishable, the sentence model +16.9 (+12.5 to +21.3), established as better, and the two scores added -0.3 (-3.6 to +3.1), not distinguishable. At most 74.2% of the questions can be answered from statements at all, since not every answering turn was made into one.
+- **Among the statements, the order of the two methods is the other way round.** Against BM25 at the top 4, the sentence model is +2.7 (+0.9 to +4.5), established as better, and the two scores added +3.5 (+1.4 to +5.5), established as better.
+- **Adding word matching to the sentence model, among the statements:** against the sentence model alone, the two scores added are +3.7 (+1.8 to +5.5), established as better at the top 1, +0.7 (-1.6 to +3.0), not distinguishable at the top 4, and +0.6 (-0.9 to +2.1), not distinguishable at the top 10.
+- The statements searched here are the dataset's, not the app's. How the app's own extracted memories compare, and how often a model would answer correctly from what was found, need a language model and are the next steps of this stage.
