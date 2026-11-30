@@ -6,10 +6,10 @@ benchmark's results mean the same thing. A test checks that the two agree on the
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 from scipy import stats
+
+from common.intervals import Interval
 
 
 def worst_rank_of_evidence(
@@ -51,16 +51,6 @@ def chance_all_in_top(evidence: np.ndarray, counts: np.ndarray, k: int) -> np.nd
     return chance
 
 
-@dataclass(frozen=True)
-class Interval:
-    mean: float
-    low: float
-    high: float
-
-    def excludes_zero(self) -> bool:
-        return self.low > 0 or self.high < 0
-
-
 def cluster_interval(values: np.ndarray, groups: np.ndarray, level: float = 0.95) -> Interval:
     """A confidence interval for the mean of `values` that takes the groups as the units.
 
@@ -85,16 +75,6 @@ def cluster_interval(values: np.ndarray, groups: np.ndarray, level: float = 0.95
 def paired_difference(a: np.ndarray, b: np.ndarray, groups: np.ndarray) -> Interval:
     """The same interval for the difference of two methods on the same questions."""
     return cluster_interval(a - b, groups)
-
-
-def mean_interval(values: np.ndarray, level: float = 0.95) -> Interval:
-    """The usual interval for a mean, with each value one unit: Student's t on the standard error."""
-    n = len(values)
-    mean = float(np.mean(values))
-    if n < 2:
-        return Interval(mean, float("nan"), float("nan"))
-    half = float(stats.t.ppf(0.5 + level / 2, n - 1)) * float(np.std(values, ddof=1)) / n**0.5
-    return Interval(mean, mean - half, mean + half)
 
 
 def jackknife_interval(

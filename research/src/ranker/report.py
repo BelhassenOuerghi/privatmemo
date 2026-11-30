@@ -11,6 +11,18 @@ from typing import Any
 
 import numpy as np
 
+from common.intervals import Interval, mean_interval
+from common.prose import IN_A_CELL, verdict
+from common.prose import bullets as _bullets
+from common.prose import judged as _judged
+from common.prose import pct as _pct
+from common.prose import points as _points
+from common.prose import sign as _sign
+from common.prose import signed as _signed
+from common.prose import table as _table
+from common.prose import weight as _weight
+from common.prose import with_interval as _with_interval
+
 from .data import TEXT_ONLY, WITH_SPEAKER, Features
 from .evaluate import (
     CUTS,
@@ -24,12 +36,10 @@ from .evaluate import (
     shuffle_labels_within_questions,
 )
 from .metrics import (
-    Interval,
     all_in_top,
     chance_all_in_top,
     cluster_interval,
     jackknife_interval,
-    mean_interval,
     paired_difference,
     worst_rank_of_evidence,
 )
@@ -51,9 +61,6 @@ LEARNED = "Learned ranker"
 HEADLINE_CUT = 10
 APP_CUT = 4
 KINDS = {1: "Several turns needed", 2: "About time", 3: "Needs outside knowledge", 4: "One turn is enough"}
-#: Half a percentage point. With ten conversations an interval that ends this close to zero is
-#: not called either way: the report says "borderline".
-EDGE = 0.005
 #: Other settings of the ranker, run after the fact to show how much the result depends on them.
 OTHER_SETTINGS = ((5, 1.0), (100, 1.0), (20, 0.01), (20, 100.0))
 OLD_DAYS = 90
@@ -345,59 +352,6 @@ def weights_file(results: dict[str, Any]) -> dict[str, Any]:
 
 
 # ------------------------------------------------------------------------------------- prose
-
-
-def verdict(entry: dict[str, float]) -> str:
-    """What the interval of a difference allows one to say: `ahead`, `behind`, `level` or `edge`."""
-    if entry["low"] > EDGE:
-        return "ahead"
-    if entry["high"] < -EDGE:
-        return "behind"
-    if entry["low"] < -EDGE and entry["high"] > EDGE:
-        return "level"
-    return "edge"
-
-
-IN_WORDS = {"ahead": "established", "behind": "established", "level": "not established", "edge": "borderline"}
-IN_A_CELL = {"ahead": "ahead", "behind": "behind", "level": "no", "edge": "borderline"}
-
-
-def _pct(value: float) -> str:
-    return f"{value * 100:.1f}%"
-
-
-def _points(value: float) -> str:
-    return f"{value * 100:+.1f}"
-
-
-def _with_interval(entry: dict[str, float]) -> str:
-    return f"{_pct(entry['mean'])} ({_pct(max(0.0, entry['low']))} to {_pct(min(1.0, entry['high']))})"
-
-
-def _signed(entry: dict[str, float]) -> str:
-    return f"{_points(entry['mean'])} ({_points(entry['low'])} to {_points(entry['high'])})"
-
-
-def _judged(entry: dict[str, float]) -> str:
-    return f"{_points(entry['mean'])} ({_points(entry['low'])} to {_points(entry['high'])}, {IN_WORDS[verdict(entry)]})"
-
-
-def _weight(value: float) -> str:
-    return f"{value:+.2f}"
-
-
-def _sign(value: float) -> str:
-    return "positive" if value > 0 else "negative" if value < 0 else "zero"
-
-
-def _table(head: list[str], rows: list[list[str]]) -> str:
-    lines = ["| " + " | ".join(head) + " |", "| " + " | ".join("---" for _ in head) + " |"]
-    lines += ["| " + " | ".join(row) + " |" for row in rows]
-    return "\n".join(lines)
-
-
-def _bullets(items: list[str]) -> str:
-    return "\n".join(f"- {item}" for item in items)
 
 
 INPUT_NAMES = {
