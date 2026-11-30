@@ -28,11 +28,13 @@ Research: finding out what weights data gives to the signals the app's memory en
 
 Leave one conversation out: each conversation is scored by a ranker fitted on the other nine. Five seeds for the sampling of turns that do not hold the answer. Intervals take the ten conversations as the units.
 
-[`RESULTS.md`](RESULTS.md) has the figures. In short: the ranker finds more than BM25, the best single method, from the top 4 on. Most of that gain is already there when the standardised scores of BM25 and the sentence model are simply added, with nothing fitted; the learning adds a little at the top 10 and nothing at the top 4. On the bare text the gain over BM25 is about half and borderline.
+[`RESULTS.md`](RESULTS.md) has the figures. In short, with the speaker's name in front of each turn: the ranker finds more than BM25, the best single method, from the top 4 on. Most of that gain is already there when the standardised scores of BM25 and the sentence model are simply added, with nothing fitted; the learning adds to it at the top 10 and not at the top 4.
+
+On the bare text it is different. The gain over BM25 is about half as large, and borderline. The plain sum is not ahead of BM25 there, and what gain there is at the top 4 comes from the learning.
 
 ## Limits
 
 - **One choice behind these weights was made on this data.** The benchmark put the speaker's name in front of each turn after seeing its first results, and the features inherit that. The results report both presentations for that reason.
 - Ten conversations, from one dataset, of one style. The intervals say how much the result varies between these ten; they do not say how it would do on a different kind of conversation.
 - The weights in `weights.json` are fitted on all ten conversations and are not themselves evaluated. The held-out results are the estimate of how they do.
-- Recency gets a small negative weight here, and the result hardly depends on it. That is a fact about this dataset, where a turn that holds an answer is slightly more often an old one, and not a finding about what people want from a companion.
+- Recency gets a negative weight here, and the result hardly depends on it unless the weight is large and positive. In this dataset the turns that hold an answer are not shown to be older than the rest, or more recent; its questions are about the whole of a conversation. None of that is a finding about what people want from a companion.

@@ -32,17 +32,19 @@ Needs [uv](https://docs.astral.sh/uv/), which installs the pinned Python and the
 - **A learned model is compared with the same thing without the learning.** Here that is the two scores standardised and added.
 - **Conversations are the units.** Intervals come from how the conversations differ, not from the number of questions.
 - **Several seeds, and checks.** One check can only come out at chance, and does; the others show what the procedure does when there is nothing to learn or nothing to hold out. The report says what each can and cannot show.
-- **One metric, two implementations.** The baselines are recomputed here from the exported scores, and a test checks that they equal the TypeScript benchmark's own results in every table, for both presentations.
+- **One metric, two implementations.** The baselines are recomputed here from the exported scores, and tests check that they equal every figure the TypeScript benchmark publishes for them: every cut with the speaker's name, and the top 10 on bare text. The rank fusion is also tested against a port of the benchmark's function on scores full of ties.
+- **Sentences follow the numbers.** Every sentence of the report that states a direction is chosen from the numbers. Tests render the report on other numbers and check that it does not claim what they do not show.
 - **Results are reported as they come out**, including what does not carry over to the app.
 
 ## Reproducing the committed results
 
 `pnpm research:check` recomputes everything and compares it with what is committed in `ranker/`:
 
-- every number must agree with `results.json` to within half a percentage point (0.02 for a weight). Byte-for-byte equality is not asked for, because the arithmetic underneath differs slightly from one machine to another. The command prints the largest difference it found;
+- every number must agree with `results.json` to within a tenth of a percentage point (0.001 for a weight). Byte-for-byte equality is not asked for, because the arithmetic underneath may differ slightly from one machine to another. The command prints the largest difference it found; between macOS and Linux it has been zero to six decimals;
+- the report rendered from the recomputed numbers must read the same as the committed one once the numbers are taken out: the same verdicts, the same conclusions, the same order of rows. Numbers that agree can still fall on two sides of a line the report draws, and then this fails;
 - `RESULTS.md` and `weights.json` must be exactly what `results.json` gives, so neither can be edited by hand.
 
-The report calls a difference established only when its interval is clear of zero by more than that half point, and borderline when it is not. A check that passes therefore cannot have changed anything the report says in words. CI runs the same check.
+The report calls a difference established when its interval is clear of zero by more than half a point, and borderline when the interval ends within half a point of zero. CI runs the same check.
 
 ## Licence
 
