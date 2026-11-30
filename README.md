@@ -9,7 +9,7 @@ PrivatMemo is a chat app with persistent companions: a mentor, a language partne
 
 - **You can see it.** Every reply shows which memories it used, how each one scored, what was saved from your message, and what was sent to the model.
 - **You own it.** The memory lives in your browser. You can correct it, delete it, and download all of it as one file.
-- **It is measured.** The roadmap includes a benchmark against simpler approaches, reported whichever way it comes out. No numbers are claimed before they exist.
+- **It is measured.** A benchmark on a public dataset compares its way of finding memories with simpler ones and reports what came out, including what goes against it. The rest of the benchmark is on the roadmap, and no number is claimed before it exists.
 
 It is free, open source and non-commercial, and it is designed to run entirely on free tiers.
 
@@ -156,7 +156,7 @@ Every change goes through an issue, a branch, a pull request, CI (lint, typechec
 
 - **[a16z-infra/companion-app](https://github.com/a16z-infra/companion-app)** is the tutorial that popularised the "companion with memory" genre. Its memory is a similarity search over a character's fixed backstory plus the last lines of the chat. PrivatMemo remembers things about the _user_, formed over time, and shows them.
 - **mem0, Zep and Letta** are memory layers for developers building agents. PrivatMemo is an end-user app in which the memory is visible and editable by the person it is about, and it stores that memory on their device.
-- **LongMemEval and LoCoMo** are public benchmarks for long-conversation memory. Stage 2 uses them; no results are claimed yet.
+- **LoCoMo** is a public dataset of long conversations with questions about them. The retrieval benchmark and the learned ranker here use it, and their results are in this repository. **LongMemEval** is another such benchmark; it is not used here yet.
 
 Nothing here is presented as a new idea in itself. What this repository contributes is the combination: memory the user can inspect and take away, a design that costs nothing to run, and a commitment to measure it.
 

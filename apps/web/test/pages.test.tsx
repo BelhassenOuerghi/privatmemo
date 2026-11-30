@@ -107,6 +107,52 @@ const render = (path: string, initialData: AppData | null = data) =>
     </AppProvider>,
   );
 
+/**
+ * What a reader sees between two places of a rendered page: the text, without tags, inline
+ * styles or the comments React puts between pieces of text.
+ */
+function textBetween(html: string, from: string, to: string): string {
+  const start = html.indexOf(from);
+  const end = html.indexOf(to, start + from.length);
+  // A marker that is not found would make the checks below pass on an empty text.
+  expect(start, `"${from}" is on the page`).toBeGreaterThan(-1);
+  expect(end, `"${to}" comes after "${from}"`).toBeGreaterThan(start);
+  return html
+    .slice(start, end)
+    .replace(/<!--.*?-->/g, '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&');
+}
+
+/** A measured figure, however it is written: "52.1%", "+5.0 points", "47 per cent". */
+const FIGURE = /\d[\d.,]*\s*(?:%|percent|per cent|percentage|points?\b)/i;
+
+describe('how a figure is recognised', () => {
+  it('finds one in each of the ways it could be written, and in what React renders for one', () => {
+    for (const text of ['52.1%', '+5.0 points', '47 per cent', '3 percentage points', '1 point']) {
+      expect(text).toMatch(FIGURE);
+    }
+    expect(textBetween('<p>from 52.1<!-- -->% to</p>', 'from', 'to')).toMatch(FIGURE);
+    // What the pages do say: counts of things, and words.
+    for (const text of [
+      'the four turns the app takes',
+      '36 MiB',
+      'all-MiniLM-L6-v2',
+      'about half as large',
+    ]) {
+      expect(text).not.toMatch(FIGURE);
+    }
+  });
+
+  it('does not take a width in an inline style for one', () => {
+    expect(textBetween('<p>from</p><div style="width:64%">bar</div><p>to</p>', 'from', 'to')).not.toMatch(
+      FIGURE,
+    );
+  });
+});
+
 describe('Landing', () => {
   const html = renderToString(<Landing onStart={() => {}} />);
 
@@ -114,6 +160,29 @@ describe('Landing', () => {
     expect(html).toContain('A companion that actually remembers you.');
     expect(html).toContain('Planned');
     expect(html).toContain('Available');
+  });
+
+  it('says under the hood what is built and what only in part, with the results one click away', () => {
+    // The heading of the band. Its label, "Under the hood", is also a link in the navigation.
+    const HOOD = 'For the engineers and hiring managers';
+    const card = (from: string, to: string) => textBetween(html, from, to);
+    // Each tag stands before the heading of its card.
+    expect(card(HOOD, 'A memory pipeline, not a chat log')).toContain('Built');
+    expect(card('A memory pipeline, not a chat log', 'Runs at zero cost')).toContain('Built');
+    expect(card('Runs at zero cost', 'Measured, not claimed')).toContain('In part');
+    expect(card('Measured, not claimed', 'Small models trained for the job')).toContain('In part');
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/apps/web/benchmark/RESULTS.md"',
+    );
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/ranker/RESULTS.md"',
+    );
+    const hood = card(HOOD, 'Source code');
+    // What went against the app is said, not only what went for it.
+    expect(hood).toContain('matching words found more than the sentence model');
+    expect(hood).toContain("the app's own ranking, which also rewards recent turns, found fewer still");
+    // Figures live in the reports. One copied here would go stale with the next run.
+    expect(hood).not.toMatch(FIGURE);
   });
 
   it('credits the author with a link to PrivatRAG and to the source', () => {
@@ -165,10 +234,32 @@ describe('App', () => {
     expect(html).toContain('Scripted reply (no model)');
   });
 
-  it('explains what leaves the browser and shows no benchmark numbers', () => {
+  it('explains what leaves the browser', () => {
+    expect(render('/app/about')).toContain('What leaves this browser');
+  });
+
+  it('says in the roadmap what is built and what only in part, and links to the measured results', () => {
     const html = render('/app/about');
-    expect(html).toContain('What leaves this browser');
-    expect(html).toContain('none have been measured yet');
+    const stage = (from: string, to: string) => textBetween(html, from, to);
+    expect(stage('1. Live demo', '2. Benchmark')).toContain('Built');
+    expect(stage('2. Benchmark', '3. Trained models')).toContain('In part');
+    expect(stage('3. Trained models', '4. Extras')).toContain('In part');
+    expect(stage('4. Extras', 'What has been measured so far')).toContain('Planned');
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/apps/web/benchmark/RESULTS.md"',
+    );
+    expect(html).toContain(
+      'href="https://github.com/BelhassenOuerghi/privatmemo/blob/main/research/ranker/RESULTS.md"',
+    );
+  });
+
+  it('says what went against the app, and repeats no figure of the results', () => {
+    const roadmap = textBetween(render('/app/about'), 'Roadmap', 'Source code');
+    expect(roadmap).toContain('Matching words found more than the sentence model this app uses');
+    expect(roadmap).toContain('found far fewer than the sentence model alone');
+    expect(roadmap).toContain('nothing has been measured yet on the memories it extracts');
+    // Figures live in the reports. One copied here would go stale with the next run.
+    expect(roadmap).not.toMatch(FIGURE);
   });
 });
 

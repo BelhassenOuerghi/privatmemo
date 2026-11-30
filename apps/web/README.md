@@ -25,7 +25,7 @@ The PrivatMemo web app. A single-page React app, built with Vite, that keeps all
 - **What leaves the browser is recorded with the reply.** The reply's `Inspection` holds the memories used, the memories sent for extraction, the size of what was sent and which model answered. It is written before the extraction request is made, and the Memory Inspector shows it.
 - **One tab is in use at a time.** The tab that was opened or used last may change stored data; any other tab is paused, changes nothing, and gives up a reply it was writing. There are no concurrent writers to reconcile. Within the tab in use, the controls that forget, import, erase or switch companion are disabled while a reply is being written.
 - **The model is an improvement, never a requirement.** The app starts on word matching and moves to the sentence model when it has loaded. Every failure of the model, at load or later, ends on word matching, and a turn that falls back does not overwrite the model's stored vectors. A message that is mostly in a script the model cannot read is matched by words too. The model starts loading when the app shell is shown, not on the landing page.
-- **No claim without code.** Planned features carry a "Planned" tag, illustrations are labelled as examples, and no benchmark number is shown before it is measured.
+- **No claim without code.** Planned features carry a "Planned" tag, and partly built ones an "In part" tag with what is still missing. Illustrations are labelled as examples. The app repeats no benchmark figure: it says in words what came out and links to the results in the repository.
 
 ## Development
 

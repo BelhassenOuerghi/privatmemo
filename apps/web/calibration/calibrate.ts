@@ -105,7 +105,7 @@ say(
     '- The cut-offs are chosen on the same sentences they are reported on. There is no held-out set, so the figures below are optimistic. Each section says how much its choice moves when single examples are left out.',
     '- **English only.** The model is an English model and every labelled sentence is English. Section 4 shows what happens in other languages: the cut-offs do not hold there.',
     '- The messages were written to share few words with the memory they refer to, because that is the case a sentence model exists for. Word hashing is at a disadvantage here by design, and the comparison shows that the model does what it is for, not how much better it is in general.',
-    '- A public benchmark with baselines and confidence intervals is a later stage of this project.',
+    '- This is not the benchmark. A public dataset, baselines and confidence intervals are in `apps/web/benchmark`, which measures how well turns are found and not these cut-offs.',
   ].join('\n'),
 );
 say(
