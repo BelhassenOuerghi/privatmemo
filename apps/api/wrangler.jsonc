@@ -28,8 +28,8 @@
 
   "vars": {
     // Model ids are configuration, not code: providers rename and retire them often.
-    // A provider is used only when it can be reached AND its model id is set. Groq and OpenRouter
-    // are reached with a secret key, Workers AI through the binding above.
+    // A provider is used only when there is a way to reach it AND its model id is set: a secret key
+    // for Groq and OpenRouter, the binding above for Workers AI.
     // Groq: pick an id from https://console.groq.com/docs/models and put it here.
     "GROQ_MODEL": "",
     // Leave this one empty to turn Workers AI off.

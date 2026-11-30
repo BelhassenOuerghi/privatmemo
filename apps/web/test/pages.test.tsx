@@ -1,4 +1,4 @@
-import { HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import { DEMO_NOTICE, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
@@ -6,6 +6,7 @@ import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
 import { sharedActivity } from '../src/lib/activity';
 import type { ApiClient } from '../src/lib/api';
 import { Landing } from '../src/pages/Landing';
+import { STATE_LABEL } from '../src/pages/Usage';
 import { AppContext, type AppContextValue, AppProvider, type Services } from '../src/state';
 import { type AppData, InMemoryStore, type StoredMessage } from '../src/storage/store';
 
@@ -353,6 +354,10 @@ describe('what the Inspector says was sent', () => {
     expect(html).toContain('Companion description');
     expect(html).toContain('no model answered');
     expect(html).not.toContain('Nothing was sent');
+    // The server may have refused the request itself, or passed it on to a provider that did not answer.
+    // The record cannot tell which, so the sentence must not claim either.
+    expect(html).toMatch(/which may have passed it on to a model provider/);
+    expect(html).not.toMatch(/any model provider that is connected/);
   });
 
   it('marks a reply that was cut off', () => {
@@ -365,6 +370,20 @@ describe('what the Inspector says was sent', () => {
 });
 
 describe('honest copy', () => {
+  it('does not say that no model was called, or that none is connected, when one may have received the prompt', () => {
+    // A scripted reply can follow a prompt that a provider received and did not answer.
+    const html = render('/app');
+    expect(html).toContain('no model reply');
+    expect(html).not.toContain('no model call');
+    expect(DEMO_NOTICE).toMatch(/no language model answered/);
+    expect(DEMO_NOTICE).not.toMatch(/connected/);
+  });
+
+  it('calls a provider configured, not ready or connected, since the server does not try it', () => {
+    expect(STATE_LABEL.ready).toBe('Configured');
+    expect(Object.values(STATE_LABEL).join(' ')).not.toMatch(/ready|connected|working|available/i);
+  });
+
   it('labels the landing illustrations as examples', () => {
     const html = renderToString(<Landing onStart={() => {}} />);
     expect(html.match(/Example/g)?.length).toBeGreaterThanOrEqual(3);

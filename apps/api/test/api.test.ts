@@ -341,25 +341,33 @@ describe('Workers AI through its binding', () => {
       'fetch',
       vi.fn(async () => new Response('down', { status: 500 })),
     );
-    const optionsGiven = async (others: Record<string, string>) => {
+    /** What the binding was given for a reply and then for an extraction, next to these other settings. */
+    const given = async (others: Record<string, string>) => {
       const run = vi.fn<AiBinding['run']>(async () => sseResponse(RECORDED));
-      await openChatStream(configuredProviders({ ...withBinding(run), ...others }), messages, options);
-      return run.mock.calls[0]?.[2];
+      const providers = configuredProviders({ ...withBinding(run), ...others });
+      await openChatStream(providers, messages, options);
+      await completeOnce(providers, messages, options);
+      expect(run.mock.calls.map((call) => call[1].stream)).toEqual([true, false]);
+      return run.mock.calls.map((call) => call[2]);
+    };
+    const asked = { returnRawResponse: true, rejectIfBusy: true, signal: expect.any(AbortSignal) };
+    const notAsked = { returnRawResponse: true, signal: expect.any(AbortSignal) };
+    const neither = (calls: unknown[]) => {
+      expect(calls).toEqual([notAsked, notAsked]);
+      for (const call of calls) expect(call).not.toHaveProperty('rejectIfBusy');
     };
 
-    expect(await optionsGiven({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' })).toEqual({
-      returnRawResponse: true,
-      rejectIfBusy: true,
-      signal: expect.any(AbortSignal),
-    });
+    // A later provider with a key and a model id can take over, for a reply and for an extraction alike.
+    expect(await given({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: 'openrouter/free' })).toEqual([
+      asked,
+      asked,
+    ]);
     // A provider that is tried before it cannot take over from it.
-    expect(await optionsGiven({ GROQ_API_KEY: 'gk', GROQ_MODEL: 'groq-model' })).not.toHaveProperty(
-      'rejectIfBusy',
-    );
-    // Neither can one that is there but has no model id.
-    expect(await optionsGiven({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: '' })).not.toHaveProperty(
-      'rejectIfBusy',
-    );
+    neither(await given({ GROQ_API_KEY: 'gk', GROQ_MODEL: 'groq-model' }));
+    // Neither can a later one that has a key and no model id,
+    neither(await given({ OPENROUTER_API_KEY: 'ok', OPENROUTER_MODEL: '' }));
+    // or a model id and no key. That is what this repository's own configuration sets.
+    neither(await given({ OPENROUTER_MODEL: 'openrouter/free' }));
   });
 
   it('reads the stream the binding really sends: its text, the model it names and the total token counts', async () => {

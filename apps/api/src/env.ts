@@ -15,7 +15,7 @@ export interface Env {
 
   /**
    * Model ids (plain variables). Kept in configuration because providers rename and retire models often.
-   * A provider is used only when it can be reached and its model id is set.
+   * A provider is used only when there is a way to reach it and its model id is set.
    */
   GROQ_MODEL?: string;
   WORKERS_AI_MODEL?: string;
