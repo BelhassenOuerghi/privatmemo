@@ -306,6 +306,8 @@ NAMES = {
     "Word hashing": HASHING,
     "BM25 + sentence model": FUSION,
     "Sentence model, with recency": HAND_SET_NAME,
+    # The benchmark has this method too since it searches statements; it is the same sum in another language.
+    "BM25 + sentence model, scores added": SUM,
 }
 
 

@@ -1,8 +1,8 @@
 """Ways of turning the scores of a turn into one number to rank by.
 
-The baselines are the methods of the benchmark, recomputed from the exported scores, plus
-one the benchmark does not have: the standardised scores of BM25 and the sentence model
-added up, with no fitting. The learned ranker is a logistic regression on the same scores:
+The baselines are the methods of the benchmark, recomputed from the exported scores. One of
+them is the unlearned counterpart of the ranker: the standardised scores of BM25 and the
+sentence model added up, with no fitting. The learned ranker is a logistic regression on the same scores:
 it learns how much to trust each of them.
 """
 

@@ -21,7 +21,7 @@ The retrieval benchmark compares single methods and one way of combining two of 
 | Inputs | For each turn: its BM25 score, its similarity by the sentence model and by word hashing, and the app's recency term. The first three are standardised within the question, which uses no label. |
 | Ranker | Logistic regression: does this turn hold the answer? All turns that do, and 20 sampled turns that do not, per question. L2 regularisation at scikit-learn's default (C = 1). |
 | Evaluation | Leave one conversation out. Repeated with 5 seeds for the sampling; a question's result is the share of seeds in which all its evidence was in the top k. |
-| Compared with | The methods of the benchmark, recomputed here from the same scores, and one the benchmark does not have: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted. Tests check the recomputed methods against every figure the benchmark publishes for them: all cuts with the speaker's name, and the top 10 on bare text. |
+| Compared with | The methods of the benchmark, recomputed here from the same scores. One of them is the unlearned counterpart of the ranker: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted. Tests check the recomputed methods against every figure the benchmark publishes for them: all cuts with the speaker's name, and the top 10 on bare text. |
 
 ## Results on the 1533 answerable questions
 
