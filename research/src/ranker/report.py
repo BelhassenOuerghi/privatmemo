@@ -559,7 +559,7 @@ def render(results: dict[str, Any]) -> str:
                 ],
                 [
                     "Compared with",
-                    "The methods of the benchmark, recomputed here from the same scores, and one the benchmark does not have: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted. Tests check the recomputed methods against every figure the benchmark publishes for them: all cuts with the speaker's name, and the top 10 on bare text.",
+                    "The methods of the benchmark, recomputed here from the same scores. One of them is the unlearned counterpart of the ranker: the standardised scores of BM25 and the sentence model added with equal weights, with nothing fitted. Tests check the recomputed methods against every figure the benchmark publishes for them: all cuts with the speaker's name, and the top 10 on bare text.",
                 ],
             ],
         ),

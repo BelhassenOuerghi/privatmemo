@@ -33,6 +33,8 @@ export interface Question {
   category: Category;
   /** Ids of the turns that hold the answer. */
   evidence: string[];
+  /** The answer the dataset gives, as text. Empty when it gives none. */
+  answer: string;
 }
 
 export interface Conversation {
@@ -40,12 +42,32 @@ export interface Conversation {
   turns: Turn[];
   questions: Question[];
   /**
-   * Ids of the turns that the dataset's own observations cite, in the order of the conversation.
-   * The dataset comes with short statements about each speaker, written by a language model
-   * session by session, and each names the turn it was taken from. A turn that is cited is one
-   * an extractor found something worth keeping in.
+   * The dataset's own observations: short statements about each speaker, written by a language
+   * model session by session, each naming the turn it was taken from. They are what an extractor
+   * made of the conversation, and so the nearest thing in the dataset to the memories the app
+   * stores.
+   */
+  statements: Statement[];
+  /**
+   * Ids of the turns that a statement cites, in the order of the conversation. A turn that is
+   * cited is one an extractor found something worth keeping in.
    */
   observed: string[];
+}
+
+export interface Statement {
+  /** Made here, unique within the conversation: the session and the statement's place, such as "S3:41". */
+  id: string;
+  /** Position among the statements of the conversation, from 0. */
+  index: number;
+  session: number;
+  /** Who the statement is about. */
+  speaker: string;
+  text: string;
+  /** When the session it was written about took place, in milliseconds. Null when the date could not be read. */
+  time: number | null;
+  /** Ids of the turns it was taken from, as far as the conversation has them. */
+  turns: string[];
 }
 
 export interface Loaded {
@@ -111,23 +133,47 @@ export function readEvidence(value: unknown): Evidence {
 }
 
 /**
- * The turns cited by the observations of one conversation. They are filed by session and then
- * by speaker, each as a statement and the turn or turns it was taken from. A citation of a turn
- * the conversation does not have is ignored.
+ * The observations of one conversation, as statements. They are filed by session and then by
+ * speaker, each as a sentence and the turn or turns it was taken from. A citation of a turn the
+ * conversation does not have is dropped; the statement is kept, since it is still something a
+ * search over statements can return.
  */
-function readObserved(observation: unknown, turns: readonly Turn[]): string[] {
-  const cited = new Set<string>();
-  const lists = (value: unknown): unknown[] =>
-    value !== null && typeof value === 'object' ? Object.values(value) : [];
-  for (const bySpeaker of lists(observation)) {
-    for (const entries of lists(bySpeaker)) {
+function readStatements(
+  observation: unknown,
+  turns: readonly Turn[],
+  timeOf: (session: number) => number | null,
+): Statement[] {
+  const known = new Set(turns.map((turn) => turn.id));
+  const record = (value: unknown): Record<string, unknown> =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : {};
+  const sessions = Object.keys(record(observation))
+    .map((key) => /^session_(\d+)_observation$/.exec(key))
+    .filter((match): match is RegExpExecArray => match !== null)
+    .map((match) => Number(match[1]))
+    .sort((a, b) => a - b);
+
+  const statements: Statement[] = [];
+  for (const session of sessions) {
+    const bySpeaker = record(record(observation)[`session_${session}_observation`]);
+    for (const [speaker, entries] of Object.entries(bySpeaker)) {
       if (!Array.isArray(entries)) continue;
       for (const entry of entries) {
-        if (Array.isArray(entry)) for (const id of readEvidence(entry[1]).ids) cited.add(id);
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string') continue;
+        statements.push({
+          id: `S${session}:${statements.length + 1}`,
+          index: statements.length,
+          session,
+          speaker,
+          text: entry[0],
+          time: timeOf(session),
+          turns: readEvidence(entry[1]).ids.filter((id) => known.has(id)),
+        });
       }
     }
   }
-  return turns.filter((turn) => cited.has(turn.id)).map((turn) => turn.id);
+  return statements;
 }
 
 interface RawTurn {
@@ -178,7 +224,7 @@ export function parseLocomo(raw: unknown): Loaded {
     const known = new Set(turns.map((turn) => turn.id));
     const questions: Question[] = [];
     (sample.qa ?? []).forEach((item, index) => {
-      const qa = item as { question?: unknown; evidence?: unknown; category?: unknown };
+      const qa = item as { question?: unknown; evidence?: unknown; category?: unknown; answer?: unknown };
       const { ids: evidence, malformed } = readEvidence(qa.evidence);
       const category = Number(qa.category);
       if (typeof qa.question !== 'string' || !(category in CATEGORIES)) return;
@@ -200,9 +246,15 @@ export function parseLocomo(raw: unknown): Loaded {
         text: qa.question,
         category: category as Category,
         evidence,
+        answer: typeof qa.answer === 'string' || typeof qa.answer === 'number' ? String(qa.answer) : '',
       });
     });
-    return { id, turns, questions, observed: readObserved(sample.observation, turns) };
+    const statements = readStatements(sample.observation, turns, (session) =>
+      parseSessionTime(conversation[`session_${session}_date_time`]),
+    );
+    const cited = new Set(statements.flatMap((statement) => statement.turns));
+    const observed = turns.filter((turn) => cited.has(turn.id)).map((turn) => turn.id);
+    return { id, turns, questions, statements, observed };
   });
 
   return { conversations, excluded };

@@ -273,9 +273,11 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <h3>Measured, not claimed</h3>
               <p>
                 A benchmark compares ways of finding the right turn of a long conversation, and reports it as
-                it came out: matching words found more than the sentence model, and the app's own ranking,
-                which also rewards recent turns, found fewer still.{' '}
-                <a href={BENCHMARK_RESULTS_URL}>Read the results</a>. The memories the app extracts are not
+                it came out. Searching what was said, matching words found more than the sentence model.
+                Searching statements extracted from it, the kind of thing the app stores, the sentence model
+                did better than it did on what was said, and no better than the best method there. The app's
+                own ranking, which also rewards recent turns, found far fewer than either.{' '}
+                <a href={BENCHMARK_RESULTS_URL}>Read the results</a>. The app's own extracted memories are not
                 measured yet.
               </p>
             </div>

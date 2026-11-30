@@ -163,3 +163,39 @@ export function hybrid(name: string, description: string, first: Retriever, seco
     },
   };
 }
+
+/**
+ * A score put on a common footing: mean 0 and standard deviation 1 over the units of one
+ * conversation, for one question. A score that is the same for every unit becomes 0.
+ */
+export function standardised(scores: readonly number[]): number[] {
+  const count = Math.max(1, scores.length);
+  const mean = scores.reduce((sum, value) => sum + value, 0) / count;
+  const spread = Math.sqrt(scores.reduce((sum, value) => sum + (value - mean) ** 2, 0) / count) || 1;
+  return scores.map((value) => (value - mean) / spread);
+}
+
+/**
+ * BM25 and an embedder, combined by their scores and not by their ranks: each score is
+ * standardised over the turns of the conversation and the two are added, with equal weights.
+ * Nothing is fitted. The learned ranker in `research/` found this to do most of what it does.
+ */
+export function scoresAdded(name: string, description: string, embedder: Pick<Embedder, 'embed'>): Retriever {
+  return {
+    name,
+    description,
+    async prepare(conversation) {
+      const documents = conversation.turns.map((turn) => tokenize(turn.text));
+      const vectors = await embedder.embed(conversation.turns.map((turn) => turn.text));
+      return async (question) => {
+        const [query = []] = await embedder.embed([question.text]);
+        const words = standardised(bm25Scores(documents, tokenize(question.text)));
+        const meaning = standardised(vectors.map((vector) => cosine(query, vector)));
+        return rank(
+          conversation.turns,
+          words.map((value, index) => value + (meaning[index] ?? 0)),
+        );
+      };
+    },
+  };
+}

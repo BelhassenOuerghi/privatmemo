@@ -15,13 +15,16 @@ import { CATEGORIES, type Category, type Conversation, parseLocomo, type Questio
 import {
   clusterBootstrap,
   clusterInterval,
+  fewestToCover,
   type Interval,
   outcomeAt,
+  outcomeAtCovering,
   pairedDifference,
   reciprocalRank,
+  wordsAt,
 } from './metrics';
 import { MAIN, presented, VARIANTS, type Variant } from './presentation';
-import { bm25, dense, engineScore, hybrid, type Retriever, recentWindow } from './retrievers';
+import { bm25, dense, engineScore, hybrid, type Retriever, recentWindow, scoresAdded } from './retrievers';
 
 /** The app itself puts at most four memories into a prompt, so 4 is the cut closest to how it is used. */
 const APP_CUT = 4;
@@ -30,6 +33,7 @@ const CUTS = [1, APP_CUT, 10, 20, 50] as const;
 const HEADLINE_CUT = 10;
 const SEEDS = [1, 2, 3, 4, 5];
 const BASELINE = 'BM25';
+const ADDED = 'BM25 + sentence model, scores added';
 
 const manifest = JSON.parse(await readFile(new URL('./data.manifest.json', import.meta.url), 'utf8')) as {
   title: string;
@@ -45,6 +49,20 @@ const raw = JSON.parse(
   }),
 );
 const { conversations, excluded } = parseLocomo(raw);
+
+const wordsEach = (texts: readonly string[]) =>
+  texts.reduce((sum, text) => sum + text.trim().split(/\s+/).length, 0) / Math.max(1, texts.length);
+const statementWords = wordsEach(
+  conversations.flatMap((c) => c.statements.map((statement) => statement.text)),
+);
+const turnWords = wordsEach(conversations.flatMap((c) => c.turns.map((turn) => turn.text)));
+/**
+ * A statement is shorter than a turn. This many turns have about as many words as the
+ * statements the app's cut takes, so that the two units can also be compared at equal length.
+ */
+const EQUAL_WORDS_CUT = Math.max(1, Math.round((APP_CUT * statementWords) / turnWords));
+/** The cuts every question is scored at: the ones reported, and the one above. */
+const RECORDED = [...new Set<number>([...CUTS, EQUAL_WORDS_CUT])];
 
 /** Embeds each text once, however many methods ask for it. */
 function remembering(embedder: Pick<Embedder, 'embed'>): Pick<Embedder, 'embed'> {
@@ -87,14 +105,30 @@ const retrievers: Retriever[] = [
     bm25,
     byModel,
   ),
+  scoresAdded(
+    ADDED,
+    'The two scores, each standardised over the turns of the conversation, added with equal weights. Nothing is fitted.',
+    model,
+  ),
 ];
 
-interface Scored {
+/** What both units of retrieval are scored on. */
+interface Found {
   question: Question;
-  any: Record<number, boolean>;
+  /** By cut: are all the turns that hold the answer among those found? */
   all: Record<number, boolean>;
+  /** By cut: is every word of the dataset's answer in the texts found? */
+  holds: Record<number, boolean>;
+}
+
+interface Scored extends Found {
+  any: Record<number, boolean>;
   reciprocalRank: number;
 }
+
+/** The words of each unit's text, for the second way of counting. */
+const wordsOf = (units: readonly { id: string; text: string }[]) =>
+  new Map(units.map((unit) => [unit.id, new Set(tokenize(unit.text))]));
 
 const keyOf = (variant: Variant, name: string) => `${variant}/${name}`;
 const results = new Map<string, Scored[]>();
@@ -105,7 +139,9 @@ async function evaluate(
   conversation: Conversation,
   retriever: Retriever,
 ) {
-  const ask = await retriever.prepare(presented(conversation, variant.render));
+  const shown = presented(conversation, variant.render);
+  const ask = await retriever.prepare(shown);
+  const words = wordsOf(shown.turns);
   const scoredQuestions = results.get(keyOf(variant.key, retriever.name)) ?? [];
   results.set(keyOf(variant.key, retriever.name), scoredQuestions);
   for (const question of conversation.questions) {
@@ -114,12 +150,15 @@ async function evaluate(
       question,
       any: {},
       all: {},
+      holds: {},
       reciprocalRank: reciprocalRank(ranking, question.evidence),
     };
-    for (const k of CUTS) {
+    const answer = [...new Set(tokenize(question.answer))];
+    for (const k of RECORDED) {
       const outcome = outcomeAt(ranking, question.evidence, k);
       scored.any[k] = outcome.any;
       scored.all[k] = outcome.all;
+      scored.holds[k] = wordsAt(ranking, words, answer, k);
     }
     scoredQuestions.push(scored);
   }
@@ -128,6 +167,46 @@ async function evaluate(
 for (const variant of VARIANTS) {
   for (const conversation of conversations) {
     for (const retriever of retrievers) await evaluate(variant, conversation, retriever);
+  }
+}
+
+// A second unit of retrieval: the statements the dataset's own extractor made of each
+// conversation. A statement is written in the third person and names who it is about, so it is
+// searched as it is. It stands for the turns it was taken from, and those are what is scored.
+const statementResults = new Map<string, Found[]>();
+/** For each question, the fewest statements that between them stand for all its evidence. */
+const fewest = new Map<string, number>();
+for (const conversation of conversations) {
+  const asUnits: Conversation = {
+    ...conversation,
+    turns: conversation.statements.map(({ id, index, session, speaker, text, time }) => ({
+      id,
+      index,
+      session,
+      speaker,
+      text,
+      time,
+    })),
+  };
+  const covers = new Map(conversation.statements.map((statement) => [statement.id, statement.turns]));
+  const words = wordsOf(conversation.statements);
+  for (const question of conversation.questions) {
+    fewest.set(question.id, fewestToCover(covers, question.evidence));
+  }
+  for (const retriever of retrievers) {
+    const ask = await retriever.prepare(asUnits);
+    const scoredQuestions = statementResults.get(retriever.name) ?? [];
+    statementResults.set(retriever.name, scoredQuestions);
+    for (const question of conversation.questions) {
+      const ranking = await ask(question);
+      const answer = [...new Set(tokenize(question.answer))];
+      const found: Found = { question, all: {}, holds: {} };
+      for (const k of RECORDED) {
+        found.all[k] = outcomeAtCovering(ranking, covers, question.evidence, k).all;
+        found.holds[k] = wordsAt(ranking, words, answer, k);
+      }
+      scoredQuestions.push(found);
+    }
   }
 }
 
@@ -150,13 +229,14 @@ const table = (head: string[], rows: string[][]) =>
     ...rows.map((row) => `| ${row.join(' | ')} |`),
   ].join('\n');
 
-const answerable = (scored: Scored) => scored.question.category !== 5;
+const answerable = (scored: Found) => scored.question.category !== 5;
 const select = (name: string, keep: (scored: Scored) => boolean, variant: Variant = MAIN) =>
   (results.get(keyOf(variant, name)) ?? []).filter(keep);
-const conversationsOf = (rows: readonly Scored[]) => rows.map((scored) => scored.question.conversation);
+const conversationsOf = (rows: readonly Found[]) => rows.map((scored) => scored.question.conversation);
 const interval = (rows: readonly Scored[], value: (scored: Scored) => number) =>
   clusterInterval(rows.map(value), conversationsOf(rows));
-const allAt = (k: number) => (scored: Scored) => (scored.all[k] ? 1 : 0);
+const allAt = (k: number) => (scored: Found) => (scored.all[k] ? 1 : 0);
+const holdsAt = (k: number) => (scored: Found) => (scored.holds[k] ? 1 : 0);
 const anyAt = (k: number) => (scored: Scored) => (scored.any[k] ? 1 : 0);
 /** One method against the baseline on the same questions, at one cut. */
 const againstBaseline = (name: string, k: number, variant: Variant = MAIN) => {
@@ -185,7 +265,7 @@ say(
 say(
   '## Read this first',
   [
-    "- **This measures retrieval over raw conversation turns.** It does not measure the app's memory as a whole: the app stores short statements extracted from messages, not the messages themselves, and extraction needs a language model that this run does not use. It does not measure whether a model then answers correctly either. Both are later steps.",
+    "- **This measures retrieval over raw conversation turns, and in a section of its own over statements extracted from them.** The app stores short statements that a language model extracts from messages, not the messages themselves. The statements searched here are the ones the dataset comes with, not the app's: the app's own extractor needs a model provider that this run does not use. Whether a model then answers correctly from what was found is not measured either. Both are later steps.",
     '- **The conversations are between two people**, not between a person and an assistant, so they are longer and more balanced than what the app sees.',
     `- **Ten conversations.** The ${answerableQuestions.length} questions are not independent: questions about one conversation tend to succeed or fail together. The intervals below are 95% intervals that take the ten conversations as the units, which is why they are wide.`,
     '- **One thing was chosen after seeing results on this data:** each turn is searched with the name of its speaker in front. A section below says why and shows both ways. With the bare text the sentence model does worse against BM25, not better.',
@@ -211,7 +291,7 @@ say(
       ],
       [
         'Unit of retrieval',
-        'One turn, with the name of the speaker in front of it ("Ada: I joined a choir yesterday"). A picture shared in a turn is represented by its caption, as the dataset provides it.',
+        'One turn, with the name of the speaker in front of it ("Ada: I joined a choir yesterday"). A picture shared in a turn is represented by its caption, as the dataset provides it. A section of its own, further down, searches statements extracted from the turns instead.',
       ],
       [
         'Intervals',
@@ -371,6 +451,218 @@ say(
   ),
 );
 
+// Statements against turns.
+const MODEL = 'Sentence model';
+const FORMULA = 'Sentence model, with recency';
+const statementsOf = (name: string, keep: (scored: Found) => boolean = answerable) =>
+  (statementResults.get(name) ?? []).filter(keep);
+const statementCount = conversations.reduce((sum, conversation) => sum + conversation.statements.length, 0);
+/** The share of answerable questions that k statements could answer at all, by the turns they cite. */
+const reachable = (k: number) =>
+  answerableQuestions.filter((question) => (fewest.get(question.id) ?? Number.POSITIVE_INFINITY) <= k)
+    .length / answerableQuestions.length;
+const extracted = reachable(Number.MAX_SAFE_INTEGER);
+/** Answerable questions whose answer has words to look for: what the second way of counting can use. */
+const withWords = (scored: Found) => answerable(scored) && tokenize(scored.question.answer).length > 0;
+const countWithWords = answerableQuestions.filter((question) => tokenize(question.answer).length > 0).length;
+/** Questions about time among those: their answers are mostly dates, which a text seldom states in those words. */
+const aboutTime = (scored: Found) => withWords(scored) && scored.question.category === 2;
+const countAboutTime = answerableQuestions.filter(
+  (question) => question.category === 2 && tokenize(question.answer).length > 0,
+).length;
+
+type Unit = 'statements' | 'turns';
+type Counting = 'cited' | 'words';
+/** The outcomes of one method on one unit, question by question, by one way of counting. */
+const outcomes = (unit: Unit, name: string, counting: Counting, k: number) => {
+  const keep = counting === 'cited' ? answerable : withWords;
+  const rows: Found[] = unit === 'statements' ? statementsOf(name, keep) : select(name, keep);
+  return { rows, values: rows.map(counting === 'cited' ? allAt(k) : holdsAt(k)) };
+};
+/** One method on one unit against another, on the same questions, by one way of counting. */
+const compare = (
+  first: { unit: Unit; name: string; k: number },
+  second: { unit: Unit; name: string; k: number },
+  counting: Counting,
+) => {
+  const a = outcomes(first.unit, first.name, counting, first.k);
+  const b = outcomes(second.unit, second.name, counting, second.k);
+  return pairedDifference(a.values, b.values, conversationsOf(a.rows));
+};
+const share = (unit: Unit, name: string, counting: Counting, k: number) => {
+  const { rows, values } = outcomes(unit, name, counting, k);
+  return clusterInterval(values, conversationsOf(rows));
+};
+const judged = (difference: Interval) => `${signed(difference)}, ${verdict(difference)}`;
+const on = (unit: Unit, name: string, k: number) => ({ unit, name, k });
+/** The comparisons the conclusions rest on, each by both ways of counting, at one cut. */
+const comparisons = (k: number): [string, Interval, Interval][] =>
+  (
+    [
+      [
+        `Sentence model against ${BASELINE}, both on statements`,
+        on('statements', MODEL, k),
+        on('statements', BASELINE, k),
+      ],
+      [
+        'Sentence model on statements against itself on turns',
+        on('statements', MODEL, k),
+        on('turns', MODEL, k),
+      ],
+      [
+        `Sentence model on statements against ${BASELINE} on turns`,
+        on('statements', MODEL, k),
+        on('turns', BASELINE, k),
+      ],
+      [
+        'Sentence model on statements against the two scores added on turns',
+        on('statements', MODEL, k),
+        on('turns', ADDED, k),
+      ],
+      [
+        'The two scores added against the sentence model, both on statements',
+        on('statements', ADDED, k),
+        on('statements', MODEL, k),
+      ],
+      [
+        "The app's formula against the sentence model, both on statements",
+        on('statements', FORMULA, k),
+        on('statements', MODEL, k),
+      ],
+    ] as const
+  ).map(([label, first, second]) => [
+    label,
+    compare(first, second, 'cited'),
+    compare(first, second, 'words'),
+  ]);
+/** Four statements against ten turns: about the same share of what there is to search. By both counts. */
+const matched = (['cited', 'words'] as const).map((counting) =>
+  compare(on('statements', MODEL, APP_CUT), on('turns', MODEL, HEADLINE_CUT), counting),
+) as [Interval, Interval];
+/** The sentence model on the app's cut of statements against a method on as many words of turns, by both counts. */
+const atEqualWords = (name: string) =>
+  (['cited', 'words'] as const).map((counting) =>
+    compare(on('statements', MODEL, APP_CUT), on('turns', name, EQUAL_WORDS_CUT), counting),
+  ) as [Interval, Interval];
+/** The most of the questions about time that any method gets by the words of the answer, on either unit. */
+const mostAboutTime = Math.max(
+  ...retrievers.flatMap((retriever) => {
+    const onStatements = statementsOf(retriever.name, aboutTime);
+    const onTurns = select(retriever.name, aboutTime);
+    return [
+      clusterInterval(onStatements.map(holdsAt(APP_CUT)), conversationsOf(onStatements)).mean,
+      clusterInterval(onTurns.map(holdsAt(APP_CUT)), conversationsOf(onTurns)).mean,
+    ];
+  }),
+);
+
+say(
+  '## Searching extracted statements instead of turns',
+  `The app does not search what was said. It searches short statements that a language model extracted from it. The dataset has something of that kind: ${statementCount} statements about the speakers, written by a language model from each session, each naming the turn it was taken from. That is ${(statementCount / conversations.length).toFixed(0)} per conversation, of ${statementWords.toFixed(0)} words each on average, where a turn has ${turnWords.toFixed(0)}. This section searches those statements with the same methods. They are the dataset's, not the app's: the app's own extractor needs a model provider and was not run.`,
+  `A statement is searched as it is written, in the third person and with the name of the person it is about. Its date is the date of its session, which is all the recency term has to go by. "Recent turns" here means the last statements, in the order the dataset files them.`,
+  'There are two ways of counting. Where they disagree, the comparisons below show both.',
+  [
+    '- **By the turn it cites.** A question counts as answered at k when all the turns that hold its answer are among the turns the top k statements were taken from. This is generous to statements: a statement can cite a turn and have left the answer out. These figures are an upper bound until answers are scored, which needs a language model.',
+    `- **By the words of the answer.** The dataset gives an answer to each question. A question counts at k when every word of that answer, stemmed and without stop words, is somewhere in the texts of the top k. This needs no citation and treats statements and turns alike. It is crude the other way: a paraphrase of the answer does not count, and a longer text holds more words. ${countWithWords} of the ${answerableQuestions.length} answerable questions have an answer with words to look for; the others are left out of this count, not counted as failures. ${countAboutTime} of them are questions about time, whose answers are mostly dates that a text seldom states in those words: no method gets more than ${pct(mostAboutTime)} of those at the top ${APP_CUT}, on either unit.`,
+  ].join('\n'),
+  `Extraction loses something before any search starts. For ${pct(extracted)} of the answerable questions every turn that holds the answer was made into a statement. For the rest no ranking of statements can succeed by the first way of counting. They count as failures here, because that loss is part of what searching statements costs. The last row says how many questions could be answered at each cut at all.`,
+  'By the turn cited:',
+  table(
+    ['Method', ...CUTS.map((k) => `k = ${k}`)],
+    [
+      ...retrievers.map((retriever) => [
+        retriever.name,
+        ...CUTS.map((k) => pct(share('statements', retriever.name, 'cited', k).mean)),
+      ]),
+      ['*The most any method could reach*', ...CUTS.map((k) => `*${pct(reachable(k))}*`)],
+    ],
+  ),
+  `With intervals, at the top ${APP_CUT} and the top ${HEADLINE_CUT}:`,
+  table(
+    ['Method', `k = ${APP_CUT}`, `k = ${HEADLINE_CUT}`],
+    retrievers.map((retriever) => [
+      retriever.name,
+      withInterval(share('statements', retriever.name, 'cited', APP_CUT)),
+      withInterval(share('statements', retriever.name, 'cited', HEADLINE_CUT)),
+    ]),
+  ),
+  'By the words of the answer, statements next to turns:',
+  table(
+    [
+      'Method',
+      `Statements, k = ${APP_CUT}`,
+      `Turns, k = ${APP_CUT}`,
+      `Statements, k = ${HEADLINE_CUT}`,
+      `Turns, k = ${HEADLINE_CUT}`,
+    ],
+    retrievers.map((retriever) => [
+      retriever.name,
+      ...[APP_CUT, HEADLINE_CUT].flatMap((k) => [
+        pct(share('statements', retriever.name, 'words', k).mean),
+        pct(share('turns', retriever.name, 'words', k).mean),
+      ]),
+    ]),
+  ),
+  `The comparisons that matter, by both ways of counting, in percentage points on the same questions, with what is established after each. At the top ${APP_CUT}:`,
+  table(
+    ['', 'By the turn cited', 'By the words of the answer'],
+    comparisons(APP_CUT).map(([label, cited, words]) => [label, judged(cited), judged(words)]),
+  ),
+  `At the top ${HEADLINE_CUT}:`,
+  table(
+    ['', 'By the turn cited', 'By the words of the answer'],
+    comparisons(HEADLINE_CUT).map(([label, cited, words]) => [label, judged(cited), judged(words)]),
+  ),
+  `${APP_CUT} statements and ${APP_CUT} turns are the same number of units and nothing else. ${APP_CUT} statements are a larger share of what there is to search: a conversation has ${(statementCount / conversations.length).toFixed(0)} statements and ${(turns / conversations.length).toFixed(0)} turns. And they are fewer words: about ${(APP_CUT * statementWords).toFixed(0)} against ${(APP_CUT * turnWords).toFixed(0)}. Equal k is what the app's prompt has room for, which is why it is the comparison used above. The other two, for the sentence model on the top ${APP_CUT} statements:`,
+  table(
+    ['', 'By the turn cited', 'By the words of the answer'],
+    [
+      [
+        `Against itself on the top ${HEADLINE_CUT} turns, about the same share of what there is to search`,
+        judged(matched[0]),
+        judged(matched[1]),
+      ],
+      ...[MODEL, BASELINE, ADDED].map((name) => {
+        const [cited, words] = atEqualWords(name);
+        const opponent = name === MODEL ? 'itself' : name === BASELINE ? BASELINE : 'the two scores added';
+        return [
+          `Against ${opponent} on the top ${EQUAL_WORDS_CUT} turns, about as many words`,
+          judged(cited),
+          judged(words),
+        ];
+      }),
+    ],
+  ),
+  'Each method searching statements against the same method searching turns, by the turn cited. Above zero, the statements find more.',
+  table(
+    ['Method', `k = ${APP_CUT}`, `k = ${HEADLINE_CUT}`],
+    retrievers.map((retriever) => [
+      retriever.name,
+      ...[APP_CUT, HEADLINE_CUT].map((k) =>
+        judged(compare(on('statements', retriever.name, k), on('turns', retriever.name, k), 'cited')),
+      ),
+    ]),
+  ),
+  `Against ${BASELINE}, both searching statements, by the turn cited:`,
+  table(
+    ['Method', ...CUTS.map((k) => `k = ${k}`)],
+    others.map((retriever) => [
+      retriever.name,
+      ...CUTS.map((k) =>
+        judged(compare(on('statements', retriever.name, k), on('statements', BASELINE, k), 'cited')),
+      ),
+    ]),
+  ),
+  `The app's signal for relevance is the sentence model; its ranking adds recency and importance to it. Against the sentence model alone, both searching statements, by the turn cited:`,
+  table(
+    ['Method', ...CUTS.map((k) => `k = ${k}`)],
+    [BASELINE, 'BM25 + sentence model', ADDED, FORMULA].map((name) => [
+      name,
+      ...CUTS.map((k) => judged(compare(on('statements', name, k), on('statements', MODEL, k), 'cited'))),
+    ]),
+  ),
+);
+
 // The bootstrap, for comparison with the intervals used above.
 const bootstraps = retrievers.map((retriever) => {
   const rows = select(retriever.name, answerable);
@@ -436,6 +728,56 @@ const fusion = 'BM25 + sentence model';
 const fusionByCut = CUTS.map((k) => ({ k, verdict: verdict(againstBaseline(fusion, k)) }));
 const cutsWhere = (wanted: string) =>
   fusionByCut.filter((entry) => entry.verdict === wanted).map((entry) => `k = ${entry.k}`);
+const addedCuts = (wanted: string) =>
+  CUTS.filter((k) => verdict(againstBaseline(ADDED, k)) === wanted).map((k) => `k = ${k}`);
+/** A difference with what it amounts to, for a sentence. */
+const described = (difference: Interval) =>
+  `${signed(difference)}, ${{ better: 'established as better', worse: 'established as worse', no: 'not distinguishable' }[verdict(difference)]}`;
+// What the conclusions about statements rest on: each comparison by both ways of counting.
+const [modelOverBm25, itself, bm25OnTurns, addedOnTurns, addedOverModel, formula] = comparisons(APP_CUT).map(
+  ([, cited, words]) => [cited, words] as const,
+) as [
+  readonly [Interval, Interval],
+  readonly [Interval, Interval],
+  readonly [Interval, Interval],
+  readonly [Interval, Interval],
+  readonly [Interval, Interval],
+  readonly [Interval, Interval],
+];
+/**
+ * A heading for a comparison counted two ways: what both say, what only the first says, what the
+ * first says and the second contradicts, or no direction at all.
+ */
+const heading = (
+  pair: readonly [Interval, Interval],
+  forms: { both: string; citedOnly: string; opposite: string; neither: string },
+) => {
+  if (verdict(pair[0]) !== 'better') return forms.neither;
+  return { better: forms.both, no: forms.citedOnly, worse: forms.opposite }[verdict(pair[1])];
+};
+const statementsAgainstTurns = heading(itself, {
+  both: '**Searching statements, the sentence model finds more than it finds searching turns, by both ways of counting.**',
+  citedOnly:
+    '**Searching statements, the sentence model finds more than it finds searching turns by the turn cited. The words of the answer do not confirm it.**',
+  opposite:
+    '**Searching statements, the sentence model finds more than it finds searching turns by the turn cited, and fewer by the words of the answer.**',
+  neither: '**The sentence model searching statements, against searching turns.**',
+});
+const amongStatements = heading(modelOverBm25, {
+  both: `**Among statements the sentence model finds more than ${BASELINE} at the top ${APP_CUT}, by both ways of counting.**`,
+  citedOnly: `**Among statements the sentence model finds more than ${BASELINE} at the top ${APP_CUT} by the turn cited. The words of the answer do not confirm it.**`,
+  opposite: `**Among statements the sentence model finds more than ${BASELINE} at the top ${APP_CUT} by the turn cited, and fewer by the words of the answer.**`,
+  neither: `**Among statements, the sentence model against ${BASELINE}.**`,
+});
+/** Said only when a turn is the longer of the two units, as it is in this dataset. */
+const lengthNote =
+  turnWords > statementWords
+    ? 'Four turns are more words than four statements, and the second count is sensitive to that: against'
+    : 'Against';
+const formulaAmongStatements =
+  verdict(formula[0]) === 'worse' && verdict(formula[1]) === 'worse'
+    ? "**The app's ranking adds recency and importance to the sentence model, and among statements that costs by both ways of counting.**"
+    : "**The app's ranking, which adds recency and importance to the sentence model, among statements.**";
 const recencyRows = select('Sentence model, with recency', answerable);
 const recencyCost = pairedDifference(
   select('Sentence model', answerable).map(allAt(HEADLINE_CUT)),
@@ -451,7 +793,12 @@ say(
     `- **On these questions, plain word matching finds more than the sentence model the app uses**: ${size(-modelGap.mean)} percentage points more at top ${HEADLINE_CUT} (${size(-modelGap.high)} to ${size(-modelGap.low)}). The questions reuse the wording of the turn that answers them: ${pct(sharing)} of them share at least one word with it, after dropping stop words, and on average ${pct(meanShare)} of a question's words occur there. That is what word matching is good at. It is the opposite of the project's own calibration set, whose messages were written to share few words with the memory. Both are true, and together they say that recall should not rely on the model alone.`,
     `- **Whether adding the model to ${BASELINE} helps depends on how many turns are taken.** The fusion is established as worse at ${cuts(cutsWhere('worse'))}, not distinguishable at ${cuts(cutsWhere('no'))}, and established as better at ${cuts(cutsWhere('better'))}. At the top ${APP_CUT} that the app itself uses, it is ${verdict(againstBaseline(fusion, APP_CUT)) === 'no' ? `not distinguishable from ${BASELINE}` : `established as ${verdict(againstBaseline(fusion, APP_CUT))} than ${BASELINE}`}.`,
     `- **The recency term costs ${size(recencyCost.mean)} percentage points here (${size(recencyCost.low)} to ${size(recencyCost.high)}).** It is judged on a task it was not made for: in this dataset the answer is as likely to be in an old turn as in a recent one, while the app's formula assumes that recent things matter more. Whether that assumption holds for real use is not something this dataset can say, but the size of the cost is a reason to learn the weights rather than set them by hand.`,
-    "- None of this says how the app's extracted memories compare with raw turns, or how often a model would answer correctly from what was retrieved. Those need a language model and are the next steps of this stage.",
+    `- **Adding the two scores instead of fusing the two rankings** is, against ${BASELINE} on turns, established as better at ${cuts(addedCuts('better'))}, not distinguishable at ${cuts(addedCuts('no'))}, and established as worse at ${cuts(addedCuts('worse'))}. It needs no fitting. The learned ranker in \`research/ranker\` starts from this.`,
+    `- ${statementsAgainstTurns} At the top ${APP_CUT}, against the sentence model searching turns: ${described(itself[0])} by the turn cited and ${described(itself[1])} by the words of the answer. Against other methods searching turns: against ${BASELINE} it is ${described(bm25OnTurns[0])} and ${described(bm25OnTurns[1])}, and against the two scores added ${described(addedOnTurns[0])} and ${described(addedOnTurns[1])}. ${lengthNote} the two scores added on the top ${EQUAL_WORDS_CUT} turns, about as many words, it is ${described(atEqualWords(ADDED)[1])} by the words of the answer. By the turn cited, at most ${pct(extracted)} of the questions can be answered from statements at all, since not every answering turn was made into one.`,
+    `- ${amongStatements} At the top ${APP_CUT}: ${described(modelOverBm25[0])} by the turn cited and ${described(modelOverBm25[1])} by the words of the answer. On turns the same comparison is ${described(againstBaseline(MODEL, APP_CUT))}.`,
+    `- ${formulaAmongStatements} Against the sentence model alone at the top ${APP_CUT}: ${described(formula[0])} by the turn cited and ${described(formula[1])} by the words of the answer.`,
+    `- **Adding word matching to the sentence model, among the statements:** by the turn cited, the two scores added are ${described(compare(on('statements', ADDED, 1), on('statements', MODEL, 1), 'cited'))} at the top 1, ${described(addedOverModel[0])} at the top ${APP_CUT}, and ${described(compare(on('statements', ADDED, HEADLINE_CUT), on('statements', MODEL, HEADLINE_CUT), 'cited'))} at the top ${HEADLINE_CUT}. By the words of the answer at the top ${APP_CUT}: ${described(addedOverModel[1])}.`,
+    "- The statements searched here are the dataset's, not the app's. How the app's own extracted memories compare, and how often a model would answer correctly from what was found, need a language model and are the next steps of this stage.",
   ].join('\n'),
 );
 

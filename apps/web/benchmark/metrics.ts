@@ -17,6 +17,80 @@ export function outcomeAt(ranking: readonly string[], evidence: readonly string[
   return { any: found > 0, all: evidence.length > 0 && found === evidence.length };
 }
 
+/**
+ * The same question for units that each stand for some turns, as an extracted statement stands
+ * for the turns it was taken from: are the turns that hold the answer among those of the top k units?
+ */
+export function outcomeAtCovering(
+  ranking: readonly string[],
+  covers: ReadonlyMap<string, readonly string[]>,
+  evidence: readonly string[],
+  k: number,
+): Outcome {
+  const reached = new Set(ranking.slice(0, k).flatMap((id) => covers.get(id) ?? []));
+  const found = evidence.filter((id) => reached.has(id)).length;
+  return { any: found > 0, all: evidence.length > 0 && found === evidence.length };
+}
+
+/**
+ * A third way of asking, which needs no list of answering turns: is every word of the answer
+ * somewhere in the texts of the top k units? `wordsOf` gives the words of each unit's text.
+ * It is crude both ways. A paraphrase of the answer does not count, and a longer text holds
+ * more words. With no words to look for, the answer is no.
+ */
+export function wordsAt(
+  ranking: readonly string[],
+  wordsOf: ReadonlyMap<string, ReadonlySet<string>>,
+  words: readonly string[],
+  k: number,
+): boolean {
+  if (words.length === 0) return false;
+  const top = ranking.slice(0, k).map((id) => wordsOf.get(id));
+  return words.every((word) => top.some((text) => text?.has(word)));
+}
+
+/**
+ * The fewest units that between them stand for every turn of the evidence, or Infinity when some
+ * turn of the evidence is stood for by none. No ranking can answer the question with fewer.
+ */
+export function fewestToCover(
+  covers: ReadonlyMap<string, readonly string[]>,
+  evidence: readonly string[],
+): number {
+  const wanted = [...new Set(evidence)];
+  if (wanted.length === 0) return Number.POSITIVE_INFINITY;
+  // What each unit contributes, as a set of positions in the evidence; units that add the same are one.
+  const contributions = new Set<bigint>();
+  for (const turns of covers.values()) {
+    let bits = 0n;
+    for (const [position, id] of wanted.entries()) if (turns.includes(id)) bits |= 1n << BigInt(position);
+    if (bits !== 0n) contributions.add(bits);
+  }
+  const everything = (1n << BigInt(wanted.length)) - 1n;
+  let union = 0n;
+  for (const bits of contributions) union |= bits;
+  if (union !== everything) return Number.POSITIVE_INFINITY;
+  // A unit whose turns another unit has too is never needed.
+  const useful = [...contributions].filter(
+    (bits) => ![...contributions].some((other) => other !== bits && (other & bits) === bits),
+  );
+  // The usual shape: every unit stands for turns no other stands for. Then all of them are needed.
+  const disjoint = useful.every((bits, index) =>
+    useful.every((other, at) => at <= index || (bits & other) === 0n),
+  );
+  if (disjoint) return useful.length;
+  // Otherwise breadth first over what can be covered with one unit, with two, and so on. This
+  // grows fast with the number of overlapping units; the evidence here has at most 19 turns.
+  let reached = new Set<bigint>([0n]);
+  for (let count = 1; count <= wanted.length; count += 1) {
+    const next = new Set<bigint>();
+    for (const covered of reached) for (const bits of useful) next.add(covered | bits);
+    if (next.has(everything)) return count;
+    reached = next;
+  }
+  return Number.POSITIVE_INFINITY;
+}
+
 /** 1 over the position of the first turn that holds the answer; 0 if none is ranked. */
 export function reciprocalRank(ranking: readonly string[], evidence: readonly string[]): number {
   const wanted = new Set(evidence);
