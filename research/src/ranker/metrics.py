@@ -37,6 +37,19 @@ def all_in_top(worst_rank: np.ndarray, k: int) -> np.ndarray:
     return (worst_rank <= k).astype(np.float64)
 
 
+def chance_all_in_top(evidence: np.ndarray, counts: np.ndarray, k: int) -> np.ndarray:
+    """For each question, the probability that a random order puts all its evidence in the top k.
+
+    With m evidence turns among n: k/n times (k-1)/(n-1) and so on, m factors. A question
+    without evidence cannot be answered.
+    """
+    chance = np.empty(len(counts), dtype=np.float64)
+    for index, (m, n) in enumerate(zip(evidence, counts, strict=True)):
+        steps = np.arange(m)
+        chance[index] = np.prod(np.clip(k - steps, 0, None) / (n - steps)) if m > 0 else 0.0
+    return chance
+
+
 @dataclass(frozen=True)
 class Interval:
     mean: float
@@ -71,3 +84,19 @@ def cluster_interval(values: np.ndarray, groups: np.ndarray, level: float = 0.95
 def paired_difference(a: np.ndarray, b: np.ndarray, groups: np.ndarray) -> Interval:
     """The same interval for the difference of two methods on the same questions."""
     return cluster_interval(a - b, groups)
+
+
+def jackknife_interval(
+    estimate: np.ndarray, leave_one_out: np.ndarray, level: float = 0.95
+) -> tuple[np.ndarray, np.ndarray]:
+    """An interval for each fitted weight, from the fits that each leave one conversation out.
+
+    `leave_one_out` has one row per conversation left out. Those fits share all but one of
+    their conversations, so their spread is far smaller than the uncertainty of the weight;
+    the jackknife scales it up by the number of conversations minus one. The interval is
+    centred on `estimate`, the fit on all conversations.
+    """
+    n = len(leave_one_out)
+    spread = ((leave_one_out - leave_one_out.mean(axis=0)) ** 2).sum(axis=0)
+    half = float(stats.t.ppf(0.5 + level / 2, n - 1)) * np.sqrt((n - 1) / n * spread)
+    return estimate - half, estimate + half

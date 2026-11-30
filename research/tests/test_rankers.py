@@ -2,12 +2,16 @@ import numpy as np
 import pytest
 
 from ranker.rankers import (
+    FUSION,
     INPUTS,
+    SUM,
     LearnedRanker,
     baselines,
     design_matrix,
     hand_set,
     reciprocal_rank_fusion,
+    scores_added,
+    training_rows,
     within_question_z,
 )
 
@@ -27,12 +31,32 @@ def test_a_score_that_is_the_same_for_every_turn_becomes_zero_not_a_division_by_
     assert z.tolist() == [0.0, 0.0, 0.0]
 
 
-def test_rank_fusion_gives_the_order_the_benchmark_gives():
-    # Turns a, b, c. One ranking is a, b, c; the other c, b, a. The benchmark's own test expects a, c, b.
-    first, second = np.array([3.0, 2.0, 1.0]), np.array([1.0, 2.0, 3.0])
+def order_of(scores: np.ndarray) -> list[int]:
+    return np.argsort(-scores, kind="stable").tolist()
+
+
+def test_rank_fusion_adds_the_reciprocal_ranks():
+    # Turn 0 is first in both rankings, turn 2 last in both.
+    first, second = np.array([3.0, 2.0, 1.0]), np.array([9.0, 5.0, 1.0])
+    assert order_of(reciprocal_rank_fusion(first, second, np.array([0]), np.array([3]))) == [0, 1, 2]
+
+
+def test_a_tie_in_the_fusion_goes_to_the_turn_the_first_ranking_prefers_as_in_the_benchmark():
+    # The first ranking is 2, 1, 0 and the second 0, 1, 2: turns 0 and 2 get the same fused score.
+    first, second = np.array([1.0, 2.0, 3.0]), np.array([3.0, 2.0, 1.0])
     fused = reciprocal_rank_fusion(first, second, np.array([0]), np.array([3]))
-    assert np.argsort(-fused, kind="stable").tolist() == [0, 2, 1]
-    assert fused[0] == pytest.approx(1 / 61 + 1 / 63)
+    # Turn 2 leads because the first ranking has it first. Going by the earlier turn would give 0, 2, 1.
+    assert order_of(fused) == [2, 0, 1]
+    # With the rankings swapped the tie goes the other way.
+    assert order_of(reciprocal_rank_fusion(second, first, np.array([0]), np.array([3]))) == [0, 2, 1]
+
+
+def test_rank_fusion_is_done_inside_each_question():
+    first = np.array([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
+    second = np.array([1.0, 2.0, 3.0, 3.0, 2.0, 1.0])
+    fused = reciprocal_rank_fusion(first, second, np.array([0, 3]), np.array([3, 3]))
+    assert order_of(fused[:3]) == [2, 1, 0]
+    assert order_of(fused[3:]) == [0, 1, 2]
 
 
 def test_the_hand_set_formula_is_the_apps(features):
@@ -41,9 +65,16 @@ def test_the_hand_set_formula_is_the_apps(features):
     assert scores == pytest.approx(0.5 * relevance + 0.2 * features.column("recency") + 0.3 * 0.5)
 
 
+def test_adding_the_scores_fits_nothing(features):
+    z = lambda name: within_question_z(features.column(name), features.starts, features.counts)  # noqa: E731
+    assert scores_added(features) == pytest.approx(z("bm25") + z("model"))
+
+
 def test_the_baselines_are_one_score_per_row(features):
-    for name, scores in baselines(features).items():
-        assert scores.shape == (len(features.values),), name
+    scores = baselines(features)
+    assert {FUSION, SUM} <= set(scores)
+    for name, values in scores.items():
+        assert values.shape == (len(features.values),), name
 
 
 def test_the_design_matrix_has_one_column_per_input_and_optionally_one_of_noise(features):
@@ -53,6 +84,35 @@ def test_the_design_matrix_has_one_column_per_input_and_optionally_one_of_noise(
     assert design_matrix(features, noise_seed=3)[:, -1] == pytest.approx(with_noise[:, -1])
     # Recency is passed through as it is; the similarity scores are standardised.
     assert design_matrix(features)[:, INPUTS.index("recency")] == pytest.approx(features.column("recency"))
+
+
+def test_training_rows_are_all_the_evidence_and_a_sample_of_the_rest_of_the_selected_questions(features):
+    selected = np.zeros(len(features), dtype=bool)
+    selected[[0, 3, 7]] = True
+    rows = training_rows(
+        features.labels, features.starts, features.counts, selected, 5, np.random.default_rng(1)
+    )
+    questions = features.column("question_number")[rows]
+    assert set(questions) == {0, 3, 7}
+    assert len(set(rows)) == len(rows)
+    for question in (0, 3, 7):
+        mine = rows[questions == question]
+        assert features.labels[mine].sum() == 1  # the made-up data has one evidence turn per question
+        assert (~features.labels[mine]).sum() == 5
+    # More negatives than there are: all of them, once.
+    everything = training_rows(
+        features.labels, features.starts, features.counts, selected, 1000, np.random.default_rng(1)
+    )
+    assert len(everything) == 3 * 30
+
+
+def test_a_fit_is_given_the_rows_of_the_selected_questions_and_no_others(features, solver):
+    matrix = design_matrix(features, ("bm25", "model", "question_number"))
+    selected = np.zeros(len(features), dtype=bool)
+    selected[[2, 5, 11, 20]] = True
+    LearnedRanker().fit(matrix, features.labels, features.starts, features.counts, selected)
+    (given,) = solver.fitted
+    assert set(given[:, 2]) == {2, 5, 11, 20}
 
 
 def test_the_ranker_learns_which_scores_to_trust(features):
@@ -80,15 +140,3 @@ def test_the_same_seed_gives_the_same_ranker(features):
     )
     assert fit(4).weights == pytest.approx(fit(4).weights)
     assert not np.allclose(fit(4).weights, fit(5).weights)
-
-
-def test_only_the_questions_asked_for_are_trained_on(features):
-    matrix = design_matrix(features)
-    nothing_useful = matrix.copy()
-    held = features.conversations == "conversation-0"
-    # Destroy the signal everywhere except in the conversation that is not trained on.
-    nothing_useful[~features.rows_of(held)] = np.random.default_rng(0).standard_normal(
-        nothing_useful[~features.rows_of(held)].shape
-    )
-    ranker = LearnedRanker().fit(nothing_useful, features.labels, features.starts, features.counts, ~held)
-    assert np.abs(ranker.weights).max() < 0.5

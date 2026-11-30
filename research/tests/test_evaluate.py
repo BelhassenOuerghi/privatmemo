@@ -1,48 +1,62 @@
 import numpy as np
+import pytest
 
 from ranker import evaluate
-from ranker.evaluate import SEEDS, fit_on_everything, held_out, shuffle_labels_within_questions
-from ranker.rankers import INPUTS, LearnedRanker
+from ranker.evaluate import (
+    SEEDS,
+    fit_on_each_conversation,
+    fit_on_everything,
+    held_out,
+    in_sample,
+    shuffle_labels_within_questions,
+)
+from ranker.rankers import INPUTS, LearnedRanker, design_matrix
+
+CONVERSATIONS = {0.0, 1.0, 2.0, 3.0}
 
 
-def test_every_question_is_scored_by_a_ranker_that_did_not_see_its_conversation(features, monkeypatch):
-    seen: list[tuple[set[str], set[str]]] = []
-    original = LearnedRanker.fit
-
-    def recording_fit(self, matrix, labels, starts, counts, questions):
-        trained_on = set(features.conversations[questions])
-        seen.append((trained_on, set(features.conversations) - trained_on))
-        return original(self, matrix, labels, starts, counts, questions)
-
-    monkeypatch.setattr(LearnedRanker, "fit", recording_fit)
-    held_out(features, seeds=(1,))
-
-    folds = sorted(set(features.conversations))
-    assert len(seen) == len(folds)
-    # Each fit leaves exactly one conversation out, and each conversation is left out once.
-    assert sorted(left_out.pop() for _, left_out in seen) == folds
-    assert all(len(trained_on) == len(folds) - 1 for trained_on, _ in seen)
+def test_no_fit_is_given_a_row_of_the_conversation_it_then_scores(features, solver):
+    held_out(features, inputs=("bm25", "model", "conversation_number"), seeds=(1, 2))
+    # Two seeds, four conversations: eight fits, each followed by the scoring of what it left out.
+    assert len(solver.fitted) == len(solver.scored) == 8
+    left_out = []
+    for given, scored in zip(solver.fitted, solver.scored, strict=True):
+        trained_on, scored_on = set(given[:, 2]), set(scored[:, 2])
+        assert len(scored_on) == 1
+        assert not trained_on & scored_on
+        assert trained_on | scored_on == CONVERSATIONS
+        left_out += scored_on
+    # Every conversation is the one left out exactly once per seed.
+    assert sorted(left_out) == sorted([*CONVERSATIONS] * 2)
 
 
-def test_trick_questions_are_not_trained_on(features, monkeypatch):
-    masks = []
-    original = LearnedRanker.fit
+def test_every_row_gets_its_score_from_the_fit_that_left_its_conversation_out(features, solver):
+    result = held_out(features, inputs=("bm25", "model", "conversation_number"), seeds=(1,), keep_scores=True)
+    assert result.scores is not None
+    numbers = features.column("conversation_number")
+    for given, scored, weights in zip(solver.fitted, solver.scored, result.weights[0], strict=True):
+        (conversation,) = set(scored[:, 2])
+        assert conversation not in set(given[:, 2])
+        rows = numbers == conversation
+        # The kept scores of that conversation are this fit's scores, up to its intercept.
+        mine = result.scores[0][rows]
+        assert np.allclose(mine - mine[0], (scored - scored[0]) @ weights)
 
-    def recording_fit(self, matrix, labels, starts, counts, questions):
-        masks.append(questions.copy())
-        return original(self, matrix, labels, starts, counts, questions)
 
-    monkeypatch.setattr(LearnedRanker, "fit", recording_fit)
-    held_out(features, seeds=(1,))
-    trick = features.categories == evaluate.TRICK_CATEGORY
-    assert trick.any()
-    assert not any((mask & trick).any() for mask in masks)
+def test_trick_questions_are_never_fitted_on_but_are_scored(features, solver):
+    held_out(features, inputs=("bm25", "model", "kind"), seeds=(1,))
+    assert (features.categories == evaluate.TRICK_CATEGORY).any()
+    assert all(evaluate.TRICK_CATEGORY not in set(given[:, 2]) for given in solver.fitted)
+    assert all(evaluate.TRICK_CATEGORY in set(scored[:, 2]) for scored in solver.scored)
 
 
 def test_held_out_results_have_one_row_per_seed_and_one_column_per_question(features):
     result = held_out(features)
     assert result.worst_ranks.shape == (len(SEEDS), len(features))
-    assert result.weights.shape == (len(SEEDS), len(set(features.conversations)), len(INPUTS))
+    assert result.weights.shape == (len(SEEDS), 4, len(INPUTS))
+    assert result.weights_by_fold().shape == (4, len(INPUTS))
+    assert result.folds.tolist() == sorted(set(features.conversations))
+    assert result.scores is None
     answered = result.answered(1)
     assert answered.shape == (len(features),)
     assert ((answered >= 0) & (answered <= 1)).all()
@@ -50,19 +64,48 @@ def test_held_out_results_have_one_row_per_seed_and_one_column_per_question(feat
     assert answered.mean() > 0.5
 
 
+def test_other_settings_are_passed_on_to_every_fit(features, solver):
+    held_out(features, seeds=(1,), settings=LearnedRanker(negatives_per_question=3))
+    # Three conversations of five answerable questions, one evidence turn and three negatives each.
+    assert all(len(given) == 3 * 5 * 4 for given in solver.fitted)
+
+
 def test_shuffling_moves_the_evidence_but_keeps_how_much_there_is(features):
-    shuffled = shuffle_labels_within_questions(features, seed=1)
+    shuffled = shuffle_labels_within_questions(features, np.random.default_rng(1))
     for start, count in zip(features.starts, features.counts, strict=True):
         assert shuffled[start : start + count].sum() == features.labels[start : start + count].sum()
     assert (shuffled != features.labels).any()
-    assert (shuffle_labels_within_questions(features, seed=1) == shuffled).all()
+    assert (shuffle_labels_within_questions(features, np.random.default_rng(1)) == shuffled).all()
+
+
+def test_every_fit_on_shuffled_labels_gets_a_shuffle_of_its_own(features, monkeypatch):
+    shuffles = []
+    original = evaluate.shuffle_labels_within_questions
+
+    def recording(features, rng):
+        shuffles.append(original(features, rng))
+        return shuffles[-1]
+
+    monkeypatch.setattr(evaluate, "shuffle_labels_within_questions", recording)
+    held_out(features, seeds=(1, 2), train_on_shuffled_labels=True)
+    assert len(shuffles) == 2 * 4
+    assert len({shuffle.tobytes() for shuffle in shuffles}) == len(shuffles)
 
 
 def test_a_ranker_trained_on_shuffled_labels_learns_next_to_nothing(features):
     real = held_out(features).weights.reshape(-1, len(INPUTS))
-    shuffled = held_out(features, shuffled_labels=True).weights.reshape(-1, len(INPUTS))
+    shuffled = held_out(features, train_on_shuffled_labels=True).weights.reshape(-1, len(INPUTS))
     signal = [INPUTS.index("bm25"), INPUTS.index("model")]
     assert np.abs(shuffled[:, signal].mean(axis=0)).max() < 0.25 * np.abs(real[:, signal].mean(axis=0)).min()
+
+
+def test_scoring_is_against_the_true_labels_whatever_the_ranker_was_trained_on(features):
+    result = held_out(features, seeds=(1,), train_on_shuffled_labels=True, keep_scores=True)
+    assert result.scores is not None
+    expected = evaluate.worst_rank_of_evidence(
+        result.scores[0], features.labels, features.starts, features.counts
+    )
+    assert (result.worst_ranks[0] == expected).all()
 
 
 def test_a_noise_input_gets_a_small_weight_and_changes_little(features):
@@ -77,14 +120,16 @@ def test_leaving_an_input_out_gives_a_ranker_with_one_weight_fewer(features):
     assert held_out(features, inputs=rest, seeds=(1,)).weights.shape[-1] == len(INPUTS) - 1
 
 
-def test_the_weights_to_use_are_fitted_on_everything_and_averaged_over_seeds(features):
-    weights = fit_on_everything(features)
-    assert weights.shape == (len(INPUTS),)
-    assert np.allclose(weights, fit_on_everything(features))
+def test_the_weights_to_use_are_fitted_on_everything_answerable_and_averaged_over_seeds(features, solver):
+    weights = fit_on_everything(features, inputs=("bm25", "model", "kind"))
+    assert weights.shape == (3,)
+    assert len(solver.fitted) == len(SEEDS)
+    assert all(set(given[:, 2]) == {1.0, 2.0, 3.0, 4.0} for given in solver.fitted)
+    matrix = design_matrix(features, ("bm25", "model", "kind"))
     by_seed = [
         LearnedRanker(seed=seed)
         .fit(
-            evaluate.design_matrix(features),
+            matrix,
             features.labels,
             features.starts,
             features.counts,
@@ -93,4 +138,16 @@ def test_the_weights_to_use_are_fitted_on_everything_and_averaged_over_seeds(fea
         .weights
         for seed in SEEDS
     ]
-    assert np.allclose(weights, np.mean(by_seed, axis=0))
+    assert weights == pytest.approx(np.mean(by_seed, axis=0))
+
+
+def test_a_fit_on_one_conversation_alone_is_given_that_conversation_only(features, solver):
+    weights = fit_on_each_conversation(features, inputs=("bm25", "model", "conversation_number"), seeds=(1,))
+    assert weights.shape == (4, 3)
+    assert [set(given[:, 2]) for given in solver.fitted] == [{0.0}, {1.0}, {2.0}, {3.0}]
+
+
+def test_fitted_and_scored_on_everything_gives_a_rank_per_seed_and_question(features):
+    ranks = in_sample(features)
+    assert ranks.shape == (len(SEEDS), len(features))
+    assert (ranks >= 1).all()

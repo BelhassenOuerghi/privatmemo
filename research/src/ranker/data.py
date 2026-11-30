@@ -1,4 +1,4 @@
-"""The feature file written by `pnpm benchmark:features`: one row per question and turn."""
+"""The feature files written by `pnpm benchmark:features`: one row per question and turn."""
 
 from __future__ import annotations
 
@@ -8,8 +8,14 @@ from pathlib import Path
 
 import numpy as np
 
-#: Where `pnpm benchmark:features` writes the feature file.
+#: Where `pnpm benchmark:features` writes the feature files.
 DEFAULT_FOLDER = Path(__file__).resolve().parents[3] / "apps/web/benchmark/data/features"
+
+#: A turn with the name of its speaker in front. This is what the benchmark reports, and the
+#: benchmark chose it after seeing its first results on this data.
+WITH_SPEAKER = "speaker"
+#: The bare text of a turn.
+TEXT_ONLY = "text"
 
 
 @dataclass(frozen=True)
@@ -27,6 +33,7 @@ class Features:
     conversations: np.ndarray
     categories: np.ndarray
     revision: str = ""
+    presentation: str = ""
 
     def column(self, name: str) -> np.ndarray:
         return self.values[:, self.columns.index(name)]
@@ -43,20 +50,33 @@ class Features:
         return len(self.starts)
 
 
-def load(folder: Path) -> Features:
-    """Reads `locomo.json` and `locomo.f32` from `folder`."""
-    meta = json.loads((folder / "locomo.json").read_text())
+def is_present(folder: Path = DEFAULT_FOLDER) -> bool:
+    """Whether both presentations have been exported to `folder`."""
+    return all((folder / f"locomo-{name}.json").exists() for name in (WITH_SPEAKER, TEXT_ONLY))
+
+
+def load(folder: Path = DEFAULT_FOLDER, presentation: str = WITH_SPEAKER) -> Features:
+    """Reads `locomo-<presentation>.json` and `.f32` from `folder`."""
+    meta = json.loads((folder / f"locomo-{presentation}.json").read_text())
     columns = tuple(meta["columns"])
-    values = np.fromfile(folder / "locomo.f32", dtype="<f4").astype(np.float64)
+    values = np.fromfile(folder / f"locomo-{presentation}.f32", dtype="<f4").astype(np.float64)
     if values.size != meta["rows"] * len(columns):
         raise ValueError(f"expected {meta['rows']} rows of {len(columns)} values, found {values.size} values")
     questions = meta["questions"]
+    starts = np.array([q["start"] for q in questions], dtype=np.int64)
+    counts = np.array([q["count"] for q in questions], dtype=np.int64)
+    # Everything downstream relies on this layout: no question without turns, no gap, no overlap.
+    if (counts < 1).any() or (starts != np.concatenate(([0], np.cumsum(counts)[:-1]))).any():
+        raise ValueError("the rows of the questions are not contiguous and in order")
+    if counts.sum() != meta["rows"]:
+        raise ValueError(f"the questions account for {counts.sum()} rows of {meta['rows']}")
     return Features(
         columns=columns,
         values=values.reshape(meta["rows"], len(columns)),
-        starts=np.array([q["start"] for q in questions], dtype=np.int64),
-        counts=np.array([q["count"] for q in questions], dtype=np.int64),
+        starts=starts,
+        counts=counts,
         conversations=np.array([q["conversation"] for q in questions]),
         categories=np.array([q["category"] for q in questions], dtype=np.int64),
         revision=meta.get("revision", ""),
+        presentation=meta.get("presentation", presentation),
     )

@@ -1,5 +1,7 @@
 {
-  "about": "A linear ranker for raw conversation turns, fitted on LoCoMo (CC BY-NC 4.0). Not used by the app. See RESULTS.md.",
+  "about": "A linear ranker for raw conversation turns, fitted on LoCoMo. A research result: it is not used by the app. See RESULTS.md and MODEL_CARD.md.",
+  "licence": "Non-commercial use only. Derived from LoCoMo, which is licensed CC BY-NC 4.0. The MIT licence of this repository's code does not cover this file.",
+  "presentation": "A turn is scored with the name of its speaker in front, as in \"Ada: I joined a choir yesterday\".",
   "inputs": [
     "bm25",
     "model",
@@ -12,9 +14,9 @@
     "hashing"
   ],
   "weights": {
-    "bm25": 0.7295805464185567,
-    "model": 1.1167553691153866,
-    "hashing": -0.4107201326035863,
-    "recency": -0.4032183062963789
+    "bm25": 0.7289596640098178,
+    "model": 1.1162988923124448,
+    "hashing": -0.4081905430080754,
+    "recency": -0.40382518301543635
   }
 }
