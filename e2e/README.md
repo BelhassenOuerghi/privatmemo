@@ -1,6 +1,6 @@
 # @privatmemo/e2e
 
-Browser tests. They drive the app the way it is deployed: the built web app, served by the Worker under `wrangler dev` with its real security headers, in headless Chromium.
+Browser tests. They drive the app the way it is deployed: the built web app, served by the Worker under `wrangler dev` with its real security headers, in headless Chromium. One thing differs from the deployment: the Worker is started without a connection to Cloudflare and with Workers AI turned off, so the tests need no account and never depend on what a model answers.
 
 ```bash
 pnpm fetch-model    # once: the sentence model, so the tests for recall by meaning can run
@@ -21,4 +21,4 @@ The first run also needs the browser: `pnpm --filter @privatmemo/e2e exec playwr
 
 ## What they do not cover
 
-No model provider is configured, so replies are the scripted ones, except in the tests in `tabs.spec.ts` that put a stand-in model in front of the page. Replies written by a real model, streaming over a real connection, and the quota under load are not exercised here. Only Chromium is tested.
+No model provider is reachable, so replies are the scripted ones, except in the tests in `tabs.spec.ts` that put a stand-in model in front of the page. Replies written by a real model, streaming over a real connection, and the quota under load are not exercised here. Only Chromium is tested.
