@@ -10,7 +10,7 @@ Models trained for PrivatMemo, with their training code and their evaluation. Py
 | [`ranker/MODEL_CARD.md`](ranker/MODEL_CARD.md) | What that ranker is for, what it was fitted on, and what it must not be used for |
 | `ranker/results.json`, `ranker/weights.json` | Every number in the report, and the fitted weights |
 | `src/ranker/` | The code: loading the features, the metrics, the baselines, the ranker, the evaluation and the report |
-| [`salience/RESULTS.md`](salience/RESULTS.md) | A classifier for whether a message is worth remembering, measured against the hand-written score that gates the app's extractor. It is not a better gate, and the report says so. |
+| [`salience/RESULTS.md`](salience/RESULTS.md) | A classifier for whether a message is worth remembering, measured against the hand-written score that gates the app's extractor. At the share of messages that score lets through, it is not shown to be a better gate; set to let through fewer, a learned score is. The report says both. |
 | [`salience/MODEL_CARD.md`](salience/MODEL_CARD.md) | What that classifier is, what it was fitted on, and why it is not in the app |
 | `salience/results.json`, `salience/weights.json` | Every number in that report, and the fitted classifier |
 | `src/salience/` | The code: loading the turns, the classifiers, the evaluation and the report |
