@@ -70,6 +70,12 @@ On another model, `@cf/meta/llama-4-scout-17b-16e-instruct`:
 
 That is the reason for the rule. Where nobody can take over, the option can only turn a request that might be served into a scripted reply.
 
+### On the deployed Worker
+
+After the deploy that connected the model, in about an hour and a half around midnight UTC on the night of 30 November 2026, the 21 replies observed over eight short conversations on the live site were all written by the model, each complete in under two seconds. No stall was seen.
+
+That is another hour and another path, with no local Worker in between. It does not show that the stalls above came from running locally, or that they will not happen on the deployed Worker.
+
 ### What a visitor waits
 
 A provider is given up on when its response has not begun after 15 seconds, or when it has begun and its first word has not arrived 15 seconds later. With one provider the reply is then scripted.
