@@ -1,16 +1,20 @@
 # @privatmemo/api
 
-The PrivatMemo edge API: one Cloudflare Worker that serves the built web app and three small endpoints.
+The PrivatMemo edge API: one Cloudflare Worker that serves the built web app and a few small endpoints.
 
-It is stateless with respect to users. It never stores a message, a memory or an account. The only thing it keeps is a daily request counter per visitor, keyed by a salted hash.
+It never stores a message, a memory or an account. It keeps two things: a daily request counter per network address, keyed by a salted hash, and the answers to the access form with the day's count of each pass ([Access passes](#access-passes)).
 
 ## Endpoints
 
-| Endpoint            | What it does                                                                              |
-| ------------------- | ----------------------------------------------------------------------------------------- |
-| `GET /api/health`   | Which model providers are ready, and how many requests the visitor has left today         |
-| `POST /api/chat`    | Forwards the prompt the browser assembled to a model and streams the reply back           |
-| `POST /api/extract` | Asks a model which memories one user message contains, and returns them as validated JSON |
+| Endpoint             | What it does                                                                                 |
+| -------------------- | -------------------------------------------------------------------------------------------- |
+| `GET /api/health`    | Which model providers are ready, what the network has left today, and what the pass has left |
+| `POST /api/chat`     | Forwards the prompt the browser assembled to a model and streams the reply back              |
+| `POST /api/extract`  | Asks a model which memories one user message contains, and returns them as validated JSON    |
+| `POST /api/access`   | Stores the answers to the access form and returns a new pass                                 |
+| `DELETE /api/access` | Deletes the answers of the pass the request carries; the pass stops working                  |
+
+A pass travels in `Authorization: Bearer <pass>`. Something there that is not a pass, or a pass that is not known, is refused with `401`.
 
 `/api/chat` answers with server-sent events: a `meta` event naming the provider and model, `delta` events with text, then `done` (with token counts when the provider reports them) or `error`.
 
@@ -92,13 +96,26 @@ Each visitor gets a number of requests per UTC day, and there is a ceiling for a
 - **Refunds:** a request that no provider could serve is not counted.
 - **Pausing:** setting `DAILY_LIMIT_TOTAL` to `0` refuses every request.
 
+## Access passes
+
+The access form asks for an email address, how the visitor heard of PrivatMemo, and what they want to test. It is not an account: there is no password, the address is not checked, and nobody is contacted at it. `POST /api/access` stores the answers and returns a pass, a random 43-character token that the browser keeps.
+
+- **What a pass allows:** `DAILY_MESSAGES_PER_PASS` messages per UTC day (20 in `wrangler.jsonc`). A message is one reply; the memory extraction that follows it is allowed once per reply served the same day, so a pass cannot be spent on extractions alone. When the day's messages are used, `/api/chat` and `/api/extract` answer `429` with `reason: "pass"`.
+- **Other limits still apply:** a request with a pass is also counted against its network address ([Quota](#quota)). A request refused there, or that no provider could serve, is given back to the pass.
+- **Forms:** at most 5 per network address per UTC day, and 500 for everyone together, counted by the same Durable Object as the quota under keys of their own. A refused form answers `429`. A malformed one is refused with `400` before it is counted.
+- **What is stored:** in the D1 database `privatmemo-access`, one row per pass: the three answers, the time of the form, and the day's count of replies and extractions. The pass itself is not stored, only its SHA-256 hash, so a copy of the table cannot be used to send messages. No network address is stored with it. The database was created with the EU jurisdiction, so its data is stored and processed in the EU.
+- **Deletion:** `DELETE /api/access` removes the row of the pass it is given. A scheduled job runs daily at 03:41 UTC and removes the rows whose form is more than 365 days old.
+- **Requests without a pass** are still served, counted against the network address only. The web app does not ask for a pass yet; that is the second step of [#43](https://github.com/BelhassenOuerghi/privatmemo/issues/43).
+
+The form is a speed bump, not an identity check. The address is not verified, and the form can be filled again from another network. What bounds the spending is the per-network and total limits.
+
 ## Limits on input
 
 A request body over 64 kB is refused with `413` while it is being read, without being buffered. A conversation may have at most 40 messages of 6,000 characters each and 24,000 characters in total.
 
 ## What is logged
 
-Errors are logged with the path and the error message, and provider failures with the provider's name and HTTP status. Request bodies are never logged, and neither is a provider's own error text, which can echo the prompt.
+Errors are logged with the path and the error message, and provider failures with the provider's name and HTTP status. Request bodies are never logged, and neither is a provider's own error text, which can echo the prompt. The daily clean-up logs how many rows it removed, nothing else.
 
 ## Local development
 
@@ -110,12 +127,33 @@ curl http://localhost:8787/api/health
 
 Workers AI has no local version. To develop against the real one, sign in with `wrangler login` and start the API with `pnpm --filter @privatmemo/api run dev:ai` instead. Its replies then count against the account's daily allowance.
 
+Both scripts first apply the migrations in `migrations/` to a local copy of the database, kept under `.wrangler/`. To look at it:
+
+```bash
+pnpm --filter @privatmemo/api exec wrangler d1 execute DB --local --command "SELECT * FROM access"
+```
+
 ## Deploying
 
 ```bash
 pnpm build                                   # builds the web app into apps/web/dist
-pnpm --filter @privatmemo/api run deploy     # publishes the Worker with those assets
+pnpm --filter @privatmemo/api run deploy     # applies new migrations, then publishes the Worker with those assets
 wrangler secret put GROQ_API_KEY             # optional: a provider with a key, once per secret
 ```
 
 Workers AI needs nothing after the deploy: the binding is part of the Worker's configuration.
+
+The database is part of the configuration too, by its id in `wrangler.jsonc`. A copy of this project deployed to another account needs a database of its own first, and its id in place of this one:
+
+```bash
+pnpm --filter @privatmemo/api exec wrangler d1 create privatmemo-access --jurisdiction eu
+```
+
+To read the answers to the access form on the deployed database:
+
+```bash
+pnpm --filter @privatmemo/api exec wrangler d1 execute DB --remote \
+  --command "SELECT created_at, email, heard_from, wants_to_test FROM access ORDER BY created_at DESC"
+```
+
+A token used to deploy from CI needs the D1 Edit permission as well as Workers Scripts Edit, because the deploy applies migrations. The "Edit Cloudflare Workers" token template does not include it.

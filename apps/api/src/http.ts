@@ -12,6 +12,11 @@ export function json(body: unknown, status = 200, headers: Record<string, string
   });
 }
 
+/** An empty answer, for a request that succeeded with nothing to say. */
+export function noContent(): Response {
+  return new Response(null, { status: 204, headers: BASE_HEADERS });
+}
+
 export const STREAM_HEADERS = {
   ...BASE_HEADERS,
   'content-type': 'text/event-stream; charset=utf-8',

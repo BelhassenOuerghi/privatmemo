@@ -18,6 +18,21 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
 
+  // Answers to the access form, one row per pass (see src/access.ts). The database was created with
+  // `wrangler d1 create privatmemo-access --jurisdiction eu`, so its data is stored and processed in the
+  // EU only. Its tables come from migrations/, applied by the `deploy`, `dev` and `dev:ai` scripts.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "privatmemo-access",
+      "database_id": "b4187358-4cab-4b12-bc3a-45080f470642",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // Once a day: delete answers to the access form that are older than 12 months.
+  "triggers": { "crons": ["41 3 * * *"] },
+
   // Workers AI, called by the Worker itself: there is no key to create or store. Every plan includes
   // 10,000 neurons a day. On the Workers Free plan there is no paid use beyond that, so it cannot cost
   // anything there. On the Workers Paid plan, use beyond the allowance is billed
@@ -36,9 +51,11 @@
     "WORKERS_AI_MODEL": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
     "OPENROUTER_MODEL": "openrouter/free",
 
-    // Requests per visitor per UTC day, and for all visitors together.
+    // Requests per network address per UTC day, and for all visitors together.
     "DAILY_LIMIT_PER_VISITOR": "60",
-    "DAILY_LIMIT_TOTAL": "3000"
+    "DAILY_LIMIT_TOTAL": "3000",
+    // Messages per access pass per UTC day. A message is one reply and its memory extraction.
+    "DAILY_MESSAGES_PER_PASS": "20"
   }
 
   // Secrets (set with `wrangler secret put NAME`, never committed). Both are optional:

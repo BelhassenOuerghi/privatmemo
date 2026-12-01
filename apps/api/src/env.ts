@@ -6,6 +6,9 @@ export interface Env {
   ASSETS: Fetcher;
   QUOTA: DurableObjectNamespace<Quota>;
 
+  /** Answers to the access form and the day's count of each pass. See `access.ts` and `migrations/`. */
+  DB: D1Database;
+
   /** Workers AI, through the binding declared in `wrangler.jsonc`. It has no key. */
   AI?: AiBinding;
 
@@ -27,4 +30,7 @@ export interface Env {
    */
   DAILY_LIMIT_PER_VISITOR?: string;
   DAILY_LIMIT_TOTAL?: string;
+
+  /** Messages one access pass allows per UTC day. A whole number; zero means "allow nothing". */
+  DAILY_MESSAGES_PER_PASS?: string;
 }
