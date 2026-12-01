@@ -1,5 +1,6 @@
 import { greet } from '@privatmemo/core';
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { AccessForm } from '../components/AccessForm';
 import { initialOf } from '../components/Brand';
 import { Inspector } from '../components/Inspector';
 import { useApp } from '../state';
@@ -18,7 +19,7 @@ function summary(message: StoredMessage): string {
 }
 
 export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
-  const { data, pending, notice, dismissNotice, send, draft, setDraft } = useApp();
+  const { data, pending, notice, dismissNotice, send, draft, setDraft, hasPass } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -157,6 +158,7 @@ export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
             Standard mode: for every reply, the Inspector lists under "Sent to the model" what left this
             browser.
           </p>
+          {!hasPass && <AccessForm />}
         </div>
 
         <Inspector inspection={selected?.inspection ?? null} highlighted={tourStep === 2} />

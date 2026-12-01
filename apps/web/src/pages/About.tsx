@@ -67,13 +67,23 @@ export function About() {
             <span>Nowhere. They are stored in this browser and can be downloaded as one file.</span>
           </div>
           <div style={{ gridTemplateColumns: '1.4fr 2.6fr' }}>
+            <span style={{ fontWeight: 500 }}>Your answers to the access form</span>
+            <span>
+              To this project's server, which keeps them in a database in the EU: your email address, how you
+              heard of PrivatMemo, what you want to test, and how many model messages this browser has used
+              today. They are kept for a year, or deleted at once from the Usage page, and nobody will email
+              you. The browser keeps the pass the form gives; the server keeps only a hash of it.
+            </span>
+          </div>
+          <div style={{ gridTemplateColumns: '1.4fr 2.6fr' }}>
             <span style={{ fontWeight: 500 }}>Each message you send</span>
             <span>
-              To a model provider, together with your first name, the few memories chosen for it and the
-              recent turns, to write the reply. Most messages that mention you (I, me, my) and are not a plain
-              question are then sent once more, with up to eight stored memories that look related, so the
-              model can extract what to remember. The Inspector names those memories and shows the size of
-              each request. This project stores none of it.
+              Nothing, until this browser has free credits from the access form: replies are scripted on this
+              device. After that, to a model provider, together with your first name, the few memories chosen
+              for it and the recent turns, to write the reply. Most messages that mention you (I, me, my) and
+              are not a plain question are then sent once more, with up to eight stored memories that look
+              related, so the model can extract what to remember. The Inspector names those memories and shows
+              the size of each request. This project stores none of it.
             </span>
           </div>
           <div style={{ gridTemplateColumns: '1.4fr 2.6fr' }}>

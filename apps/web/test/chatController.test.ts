@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { type ChatDeps, ensureEmbedded, relatedKnown, sendMessage } from '../src/lib/chatController';
 import { InMemoryStore, type StoredMessage } from '../src/storage/store';
+import { HAS_PASS } from './fakeAccess';
 
 const mira = STARTER_PERSONAS[0];
 if (!mira) throw new Error('missing starter persona');
@@ -16,6 +17,7 @@ function fakeApi(
   const chatCalls: unknown[] = [];
   const extractCalls: unknown[] = [];
   return {
+    ...HAS_PASS,
     chatCalls,
     extractCalls,
     async chat(messages, onDelta) {
@@ -250,6 +252,24 @@ describe('what leaves the browser is recorded', () => {
     expect(inspection?.delivery).toBe('not-sent');
     expect(inspection?.extractionRequest).toBeNull();
     expect(inspection?.extraction).toBe('rules');
+  });
+
+  it('records a reply scripted for want of a pass as never sent, and one the server refused as sent', async () => {
+    const notSent = setup(
+      fakeApi({ chat: async () => ({ kind: 'unavailable', reason: 'no_pass', posted: false }) }),
+    );
+    const record = (await notSent.send("I'm vegetarian.")).reply.inspection;
+    expect(record?.delivery).toBe('no-pass');
+    expect(record?.sent).toBeNull();
+    expect(record?.extractionRequest).toBeNull();
+    expect(record?.extraction).toBe('rules');
+
+    const refused = setup(
+      fakeApi({ chat: async () => ({ kind: 'unavailable', reason: 'no_pass', posted: true }) }),
+    );
+    const sent = (await refused.send("I'm vegetarian.")).reply.inspection;
+    expect(sent?.delivery).toBe('no-reply');
+    expect(sent?.sent).not.toBeNull();
   });
 
   it('never offers unrelated memories to the extractor', async () => {

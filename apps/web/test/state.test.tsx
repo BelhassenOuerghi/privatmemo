@@ -13,6 +13,7 @@ import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { monotonicClock } from '../src/lib/clock';
 import { type AppContextValue, AppProvider, useApp } from '../src/state';
 import { type AppData, InMemoryStore } from '../src/storage/store';
+import { HAS_PASS } from './fakeAccess';
 
 const embedder = new HashingEmbedder();
 
@@ -52,11 +53,11 @@ function Grab({ onValue }: { onValue: (value: AppContextValue) => void }) {
 }
 
 /** Renders the provider once and hands back its actions, backed by a store that holds the same data. */
-async function setup(chat: ApiClient['chat']) {
+async function setup(chat: ApiClient['chat'], more: Partial<ApiClient> = {}) {
   const store = new InMemoryStore();
   const data = initial();
   await store.replaceAll(data);
-  const api: ApiClient = { chat, extract: async () => [], health: async () => null };
+  const api: ApiClient = { ...HAS_PASS, chat, extract: async () => [], health: async () => null, ...more };
   let captured: AppContextValue | null = null;
   renderToString(
     <AppProvider
@@ -232,7 +233,12 @@ describe('how memories are found', () => {
       embed: (texts) => embedder.embed(texts),
     };
     const embedders = createEmbedderSwitch(embedder, async () => model);
-    const api: ApiClient = { chat: async () => reply, extract: async () => [], health: async () => null };
+    const api: ApiClient = {
+      ...HAS_PASS,
+      chat: async () => reply,
+      extract: async () => [],
+      health: async () => null,
+    };
     let captured: AppContextValue | null = null;
     renderToString(
       <AppProvider services={{ store, api, embedders, activity: sharedActivity().tab() }} initialData={data}>
@@ -273,6 +279,7 @@ describe('two tabs of the same browser', () => {
     await store.replaceAll(data);
     const browser = sharedActivity();
     const client: ApiClient = {
+      ...HAS_PASS,
       chat: async () => reply,
       extract: async () => [],
       health: async () => null,
@@ -440,5 +447,41 @@ describe('two tabs of the same browser', () => {
     // so the check here is that nothing throws and the tab is simply paused).
     await expect(replying).resolves.toBeUndefined();
     expect(first.activity.status()).toBe('elsewhere');
+  });
+});
+
+describe('the access form', () => {
+  it('erasing everything also deletes the answers on the server', async () => {
+    const deleteAccess = vi.fn(async () => 'deleted' as const);
+    const { app, store } = await setup(async () => reply, { deleteAccess });
+    await app.eraseEverything();
+    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect((await store.load()).profile).toBeNull();
+  });
+
+  it('erases this browser even when the server cannot be reached to delete the answers', async () => {
+    const deleteAccess = vi.fn(async () => 'offline' as const);
+    const { app, store } = await setup(async () => reply, { deleteAccess });
+    await app.eraseEverything();
+    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect((await store.load()).memories).toEqual([]);
+  });
+
+  it('sends the form and deletes the answers through the API, and reads the health again after each', async () => {
+    const health = vi.fn(async () => null);
+    const requestAccess = vi.fn(async () => ({ ok: true as const, messagesPerDay: 20 }));
+    const deleteAccess = vi.fn(async () => 'deleted' as const);
+    const { app } = await setup(async () => reply, { health, requestAccess, deleteAccess });
+    const before = health.mock.calls.length;
+    const answers = { email: 'ada@example.org', heardFrom: 'A talk', wantsToTest: 'Recall' };
+    expect(await app.requestAccess(answers)).toEqual({ ok: true, messagesPerDay: 20 });
+    expect(requestAccess).toHaveBeenCalledWith(answers);
+    expect(await app.deleteAccess()).toBe('deleted');
+    expect(health.mock.calls.length).toBe(before + 2);
+  });
+
+  it('reports whether this browser holds a pass', async () => {
+    expect((await setup(async () => reply)).app.hasPass).toBe(true);
+    expect((await setup(async () => reply, { hasPass: () => false })).app.hasPass).toBe(false);
   });
 });

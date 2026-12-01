@@ -81,9 +81,14 @@ function quotaRefused(result: QuotaResult): Response {
   return json({ error: 'quota', reason: result.reason ?? 'visitor', resetsAt: nextReset() }, 429);
 }
 
-/** The request carries something that is not a pass, or a pass that is not (or no longer) known. */
-function passRefused(): Response {
-  return json({ error: 'pass' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+/**
+ * The request carries no pass, something that is not a pass, or a pass that is not (or no longer)
+ * known. Only a request that sent something is told its token is invalid (RFC 6750).
+ */
+function passRefused(missing = false): Response {
+  return json({ error: 'pass' }, 401, {
+    'www-authenticate': missing ? 'Bearer' : 'Bearer error="invalid_token"',
+  });
 }
 
 /** Gives back what a pass was charged, logging instead of failing if that is not possible. */
@@ -153,21 +158,15 @@ async function chat(request: Request, env: Env): Promise<Response> {
   const providers = configuredProviders(env);
   if (providers.length === 0) return json({ error: 'no_model' }, 503);
 
-  // A pass is counted first: it is the visitor's own limit. Whatever is counted is given back below
-  // when a later step refuses the request or nothing is served.
+  // A request to a model needs a pass, and the pass is counted first: it is the visitor's own limit.
+  // Whatever is counted is given back below when a later step refuses the request or nothing is served.
   const pass = await passOf(request);
-  if (pass.kind === 'refused') return passRefused();
+  if (pass.kind !== 'pass') return passRefused(pass.kind === 'none');
   const store = accessStore(env.DB);
   const day = utcDay();
-  let passRemaining: number | undefined;
-  if (pass.kind === 'pass') {
-    const taken = await store.takeReply(pass.hash, day, limits(env).perPass);
-    if (!taken.ok) return taken.reason === 'unknown' ? passRefused() : passUsed();
-    passRemaining = taken.remaining;
-  }
-  const giveBack = async () => {
-    if (pass.kind === 'pass') await store.refundReply(pass.hash, day);
-  };
+  const taken = await store.takeReply(pass.hash, day, limits(env).perPass);
+  if (!taken.ok) return taken.reason === 'unknown' ? passRefused() : passUsed();
+  const giveBack = () => store.refundReply(pass.hash, day);
   // Until a reply is on its way, whatever happens (a limit, no provider, a failure of the counter
   // itself) gives the pass its message back.
   let served = false;
@@ -223,7 +222,7 @@ async function chat(request: Request, env: Env): Promise<Response> {
       headers: {
         ...STREAM_HEADERS,
         'x-quota-remaining': String(allowance.remaining),
-        ...(passRemaining !== undefined && { 'x-pass-remaining': String(passRemaining) }),
+        'x-pass-remaining': String(taken.remaining),
       },
     });
   } finally {
@@ -242,18 +241,14 @@ async function extract(request: Request, env: Env): Promise<Response> {
   if (providers.length === 0) return json({ error: 'no_model' }, 503);
 
   const pass = await passOf(request);
-  if (pass.kind === 'refused') return passRefused();
+  if (pass.kind !== 'pass') return passRefused(pass.kind === 'none');
   const store = accessStore(env.DB);
   const day = utcDay();
-  if (pass.kind === 'pass') {
-    const taken = await store.takeExtraction(pass.hash, day);
-    if (taken === 'unknown') return passRefused();
-    // Not a used-up day: there is no reply served today that is still waiting for its extraction.
-    if (taken === 'none') return json({ error: 'no_reply' }, 409);
-  }
-  const giveBack = async () => {
-    if (pass.kind === 'pass') await store.refundExtraction(pass.hash, day);
-  };
+  const taken = await store.takeExtraction(pass.hash, day);
+  if (taken === 'unknown') return passRefused();
+  // Not a used-up day: there is no reply served today that is still waiting for its extraction.
+  if (taken === 'none') return json({ error: 'no_reply' }, 409);
+  const giveBack = () => store.refundExtraction(pass.hash, day);
   let served = false;
   try {
     const quota = counter(request, env);

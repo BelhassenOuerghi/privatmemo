@@ -6,6 +6,7 @@ import {
   sseData,
   type TokenUsage,
 } from '@privatmemo/core';
+import { memoryPass, type PassStore } from './pass';
 
 export type ChatOutcome =
   | {
@@ -20,9 +21,13 @@ export type ChatOutcome =
     }
   | {
       kind: 'unavailable';
-      /** `no_model`: none configured or all down. `quota`: daily budget used. `offline`: the API could not be reached. */
-      reason: 'no_model' | 'quota' | 'offline';
-      /** Whether the request left the browser. False only when the server could not be reached. */
+      /**
+       * `no_model`: none configured or all down. `quota`: the network's or everyone's daily budget is used.
+       * `pass_used`: this browser's pass has no message left today. `no_pass`: this browser has no pass,
+       * or the server no longer knows it. `offline`: the API could not be reached.
+       */
+      reason: 'no_model' | 'quota' | 'pass_used' | 'no_pass' | 'offline';
+      /** Whether the request left the browser. False when the server could not be reached or there is no pass. */
       posted: boolean;
       resetsAt?: string;
     };
@@ -38,7 +43,21 @@ export interface Health {
   modelAvailable: boolean;
   providers: ProviderInfo[];
   quota: { perVisitorPerDay: number; totalPerDay: number; remaining: number; resetsAt: string };
+  /** Messages a pass allows per day and, when this browser has a pass, what it has left today. */
+  access?: { messagesPerDay: number; pass?: { valid: boolean; remaining: number } };
 }
+
+/** What the access form asks. */
+export interface AccessAnswers {
+  email: string;
+  heardFrom: string;
+  wantsToTest: string;
+}
+
+export type AccessResult =
+  | { ok: true; messagesPerDay: number }
+  /** `invalid`: the server refused an answer. `limit`: too many forms today. `offline`: no answer. */
+  | { ok: false; reason: 'invalid' | 'limit' | 'offline' };
 
 export interface ApiClient {
   /** `signal` gives the request up from outside. A request given up before it was sent counts as not sent. */
@@ -54,6 +73,16 @@ export interface ApiClient {
     signal?: AbortSignal,
   ): Promise<MemoryCandidate[] | null>;
   health(): Promise<Health | null>;
+  /** Sends the access form. On success this browser keeps the pass it gets back. */
+  requestAccess(answers: AccessAnswers): Promise<AccessResult>;
+  /**
+   * Deletes this browser's answers to the access form on the server, and forgets the pass.
+   * `none` when there was nothing to delete; `offline` when the server could not be asked, and the pass is kept.
+   */
+  deleteAccess(): Promise<'deleted' | 'none' | 'offline'>;
+  /** Whether this browser holds a pass, and a way to hear when that changes. */
+  hasPass(): boolean;
+  onPassChange(listener: () => void): () => void;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -69,10 +98,15 @@ export interface ApiClientOptions {
   connectTimeoutMs?: number;
   /** Give up on a memory-extraction request after this long. Extraction then falls back to the rules. */
   extractTimeoutMs?: number;
+  /** Where the access pass is kept. Without one, nothing is ever sent to a model. */
+  pass?: PassStore;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 const IDLE = Symbol('idle');
+const PASS = /^[A-Za-z0-9_-]{43}$/;
+
+const bearer = (pass: string) => ({ authorization: `Bearer ${pass}` });
 
 /** Resolves with the promise's value, or with `IDLE` if it takes longer than `ms`. */
 function orIdle<T>(promise: Promise<T>, ms: number): Promise<T | typeof IDLE> {
@@ -100,16 +134,25 @@ export function createApiClient(
     idleTimeoutMs = 30_000,
     connectTimeoutMs = 120_000,
     extractTimeoutMs = 75_000,
+    pass: passes = memoryPass(),
   } = options;
+
+  /** Forgets a pass the server no longer knows, unless another tab has put a new one in its place. */
+  const forget = (pass: string) => {
+    if (passes.get() === pass) passes.clear();
+  };
 
   return {
     async chat(messages, onDelta, signal) {
       if (signal?.aborted) return { kind: 'unavailable', reason: 'offline', posted: false };
+      const pass = passes.get();
+      // Without a pass nothing goes to the server: the reply is scripted on this device.
+      if (!pass) return { kind: 'unavailable', reason: 'no_pass', posted: false };
       const controller = new AbortController();
       signal?.addEventListener('abort', () => controller.abort(), { once: true });
       const request = fetchImpl(`${base}/api/chat`, {
         method: 'POST',
-        headers: JSON_HEADERS,
+        headers: { ...JSON_HEADERS, ...bearer(pass) },
         body: JSON.stringify({ messages }),
         signal: controller.signal,
       });
@@ -127,11 +170,16 @@ export function createApiClient(
         return { kind: 'unavailable', reason: 'offline', posted: false };
       }
 
+      if (response.status === 401) {
+        forget(pass);
+        return { kind: 'unavailable', reason: 'no_pass', posted: true };
+      }
       if (response.status === 429) {
-        const body = (await response.json().catch(() => ({}))) as { resetsAt?: string };
+        const body = (await response.json().catch(() => ({}))) as { resetsAt?: string; reason?: string };
+        const reason = body.reason === 'pass' ? 'pass_used' : 'quota';
         return body.resetsAt
-          ? { kind: 'unavailable', reason: 'quota', posted: true, resetsAt: body.resetsAt }
-          : { kind: 'unavailable', reason: 'quota', posted: true };
+          ? { kind: 'unavailable', reason, posted: true, resetsAt: body.resetsAt }
+          : { kind: 'unavailable', reason, posted: true };
       }
       if (!response.ok || !response.body) return { kind: 'unavailable', reason: 'no_model', posted: true };
 
@@ -183,15 +231,18 @@ export function createApiClient(
 
     async extract(message, known, signal) {
       if (signal?.aborted) return null;
+      const pass = passes.get();
+      if (!pass) return null;
       const controller = new AbortController();
       signal?.addEventListener('abort', () => controller.abort(), { once: true });
       const answer = (async (): Promise<MemoryCandidate[] | null> => {
         const response = await fetchImpl(`${base}/api/extract`, {
           method: 'POST',
-          headers: JSON_HEADERS,
+          headers: { ...JSON_HEADERS, ...bearer(pass) },
           body: JSON.stringify({ message, known }),
           signal: controller.signal,
         });
+        if (response.status === 401) forget(pass);
         if (!response.ok) return null;
         const body = (await response.json()) as { memories?: MemoryCandidate[] };
         return Array.isArray(body.memories) ? body.memories : null;
@@ -208,13 +259,61 @@ export function createApiClient(
     },
 
     async health() {
+      const pass = passes.get();
       try {
-        const response = await fetchImpl(`${base}/api/health`);
+        const response = await fetchImpl(`${base}/api/health`, pass ? { headers: bearer(pass) } : undefined);
         if (!response.ok) return null;
-        return (await response.json()) as Health;
+        const health = (await response.json()) as Health;
+        // The server no longer knows the pass (its answers were deleted): the access form is shown again.
+        if (pass && health.access?.pass?.valid === false) forget(pass);
+        return health;
       } catch {
         return null;
       }
     },
+
+    async requestAccess(answers) {
+      try {
+        const response = await fetchImpl(`${base}/api/access`, {
+          method: 'POST',
+          headers: JSON_HEADERS,
+          body: JSON.stringify(answers),
+        });
+        if (response.status === 400 || response.status === 413) return { ok: false, reason: 'invalid' };
+        if (response.status === 429) return { ok: false, reason: 'limit' };
+        if (!response.ok) return { ok: false, reason: 'offline' };
+        const body = (await response.json()) as { pass?: unknown; messagesPerDay?: unknown };
+        if (typeof body.pass !== 'string' || !PASS.test(body.pass)) return { ok: false, reason: 'offline' };
+        passes.set(body.pass);
+        return {
+          ok: true,
+          messagesPerDay: typeof body.messagesPerDay === 'number' ? body.messagesPerDay : 0,
+        };
+      } catch {
+        return { ok: false, reason: 'offline' };
+      }
+    },
+
+    async deleteAccess() {
+      const pass = passes.get();
+      if (!pass) return 'none';
+      try {
+        const response = await fetchImpl(`${base}/api/access`, { method: 'DELETE', headers: bearer(pass) });
+        if (response.status === 204) {
+          forget(pass);
+          return 'deleted';
+        }
+        if (response.status === 404 || response.status === 401) {
+          forget(pass);
+          return 'none';
+        }
+        return 'offline';
+      } catch {
+        return 'offline';
+      }
+    },
+
+    hasPass: () => passes.get() !== null,
+    onPassChange: (listener) => passes.subscribe(listener),
   };
 }

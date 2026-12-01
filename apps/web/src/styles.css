@@ -1423,3 +1423,53 @@ button:disabled {
       color 120ms ease;
   }
 }
+
+/* ---------- Access form ---------- */
+
+.access-card {
+  margin-top: 18px;
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.access-card h2 {
+  margin-top: 6px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.access-card > .muted {
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+.access-fields {
+  grid-template-columns: 1fr;
+  max-width: 480px;
+  margin-top: 16px;
+}
+
+.access-fine {
+  margin-top: 14px;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.access-problem {
+  margin-top: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.access-send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 16px;
+}
+
+.access-send .muted {
+  font-size: 13px;
+}

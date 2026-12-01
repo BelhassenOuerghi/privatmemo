@@ -19,9 +19,9 @@ test('remembers a fact, shows what it saved, and replaces it when it changes', a
   await send(page, 'I live in Lisbon.');
   await skipTour(page);
   await expect(inspector(page).locator('.insp-item.is-saved')).toContainText('Lives in Lisbon');
-  // No model provider is configured for these tests, and the app says so instead of pretending.
+  // Without free credits nothing is sent, and the app says so instead of pretending.
   await expect(page.getByText('This is a scripted reply').first()).toBeVisible();
-  await expect(inspector(page)).toContainText('no model answered');
+  await expect(inspector(page)).toContainText('Nothing was sent');
 
   await send(page, 'I moved to Berlin last month.');
   await expect(inspector(page).locator('.insp-item.is-saved')).toContainText('Berlin');

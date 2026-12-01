@@ -14,7 +14,7 @@ It never stores a message, a memory or an account. It keeps daily counters of re
 | `POST /api/access`   | Stores the answers to the access form and returns a new pass                                 |
 | `DELETE /api/access` | Deletes the answers of the pass the request carries; the pass stops working                  |
 
-A pass travels in `Authorization: Bearer <pass>`. On `/api/chat`, `/api/extract` and `DELETE /api/access`, something there that is not a pass, or a pass that is not known, is refused with `401`. `/api/health` answers it with `valid: false` instead, and `POST /api/access` ignores the header.
+A pass travels in `Authorization: Bearer <pass>`. `/api/chat` and `/api/extract` need one. On those two and on `DELETE /api/access`, a request without a pass, with something there that is not a pass, or with a pass that is not known, is refused with `401`. `/api/health` answers it with `valid: false` instead, and `POST /api/access` ignores the header.
 
 `/api/chat` answers with server-sent events: a `meta` event naming the provider and model, `delta` events with text, then `done` (with token counts when the provider reports them) or `error`.
 
@@ -106,7 +106,7 @@ The access form asks for an email address, how the visitor heard of PrivatMemo, 
 - **What is stored:** in the D1 database `privatmemo-access`, one row per pass: the three answers, the time of the form, and the count of replies and extractions of the last UTC day the pass was used, which also records that day. The pass itself is not stored, only its SHA-256 hash, so a copy of the table cannot be used to send messages. No network address is stored with it.
 - **Where:** the database was created in the EU jurisdiction (`wrangler d1 info privatmemo-access` shows `jurisdiction: eu`), so it runs and stores its data in the EU. The Worker that receives the form runs at the Cloudflare location nearest the visitor, which may be outside the EU, and reading the answers with `wrangler` brings them to wherever that runs.
 - **Deletion:** `DELETE /api/access` removes the row of the pass it is given. A scheduled job runs daily at 03:41 UTC and removes the rows whose form is more than 365 days old. D1 keeps a point-in-time history of the database (Time Travel), which cannot be turned off: for 7 days on the Workers Free plan and 30 on the Paid plan, the account owner could restore a deleted row.
-- **Requests without a pass** are still served, counted against the network address only. The web app does not ask for a pass yet; that is the second step of [#43](https://github.com/BelhassenOuerghi/privatmemo/issues/43).
+- **Requests without a pass:** `/api/chat` and `/api/extract` refuse them with `401`, before anything is counted. The web app does not send them: without a pass it writes a scripted reply and sends nothing.
 
 The form is a speed bump, not an identity check. The address is not verified, and the form can be filled again from another network. What bounds the spending is the per-network and total limits.
 

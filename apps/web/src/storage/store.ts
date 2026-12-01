@@ -48,8 +48,12 @@ export interface Inspection {
   saved: SavedMemory[];
   /** The prompt that left the browser, by part. Null only when the request never left (offline). */
   sent: PromptBreakdown | null;
-  /** `answered`: a model wrote the reply. `no-reply`: the prompt was sent but no model answered. `not-sent`: it never left. */
-  delivery: 'answered' | 'no-reply' | 'not-sent';
+  /**
+   * `answered`: a model wrote the reply. `no-reply`: the prompt was sent but no model answered.
+   * `not-sent`: it never left, because the server could not be reached. `no-pass`: it never left,
+   * because this browser had no access pass.
+   */
+  delivery: 'answered' | 'no-reply' | 'not-sent' | 'no-pass';
   /**
    * The second request, for memory extraction: the message, and the stored memories sent with it.
    * `tokens` is the estimated size of both together. Null when no such request is made. It is

@@ -211,7 +211,9 @@ export function Landing({ onStart }: { onStart: () => void }) {
           <h3 style={{ fontSize: 28, fontWeight: 600 }}>Where does my data go?</h3>
           <p style={{ marginTop: 14, maxWidth: 760, color: '#3A4354' }}>
             Your memory stays on your device, and we never store your conversations. There is no account: your
-            profile lives in this browser.
+            profile lives in this browser. For replies from a model, a short form asks for your email, how you
+            heard of PrivatMemo and what you want to test. Those answers are kept for a year, and nobody will
+            email you.
           </p>
           <div className="modes">
             <div className="mode">
@@ -265,7 +267,7 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <h3>Runs at zero cost</h3>
               <p>
                 Storage runs in the browser. Replies come from a free model provider, with automatic fallback
-                to others where they are configured, and a daily quota.
+                to others where they are configured, and a daily limit for each visitor's free credits.
               </p>
             </div>
             <div>

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, inspector, send, skipTour, start, storedMemories, test } from './app';
+import { expect, grabCredits, inspector, send, skipTour, start, storedMemories, test } from './app';
 
 const PAUSED = 'PrivatMemo is open in another tab.';
 const paused = (page: Page) => page.getByRole('heading', { name: PAUSED });
@@ -33,8 +33,10 @@ const MODEL_ANSWER = [
 /**
  * Stands in for a model on one page: chat requests are answered with `MODEL_ANSWER` once
  * `release` is called, and memory-extraction requests are recorded and answered with nothing.
+ * The page first gets free credits from the real access form, since without them nothing is sent.
  */
 async function stubModel(page: Page) {
+  await grabCredits(page);
   let release: () => void = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;

@@ -209,7 +209,14 @@ export async function sendMessage(deps: ChatDeps, input: SendInput): Promise<Sen
     saved: [],
     // The prompt left the browser whenever the request was posted, whether or not a model answered.
     sent: posted ? prompt.breakdown : null,
-    delivery: outcome.kind === 'reply' ? 'answered' : posted ? 'no-reply' : 'not-sent',
+    delivery:
+      outcome.kind === 'reply'
+        ? 'answered'
+        : posted
+          ? 'no-reply'
+          : outcome.reason === 'no_pass'
+            ? 'no-pass'
+            : 'not-sent',
     extractionRequest,
     trace,
     // Until the learning step has finished, the record says so instead of claiming an outcome.

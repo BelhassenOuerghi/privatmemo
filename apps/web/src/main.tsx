@@ -13,6 +13,7 @@ import { readableByModel } from './embedding/readable';
 import { type EmbeddingPort, loadWorkerEmbedder } from './embedding/workerEmbedder';
 import { browserActivity } from './lib/activity';
 import { createApiClient } from './lib/api';
+import { browserPass } from './lib/pass';
 import { AppProvider, type Services } from './state';
 import { IdbStore } from './storage/idbStore';
 
@@ -40,7 +41,7 @@ function whyNoModel(): 'unsupported' | 'data-saver' | null {
 const noModel = whyNoModel();
 const services: Services = {
   store: new IdbStore(),
-  api: createApiClient(),
+  api: createApiClient(undefined, { pass: browserPass() }),
   activity: browserActivity(),
   embedders: createEmbedderSwitch(new HashingEmbedder(), noModel ? null : loadSentenceModel, {
     ...(noModel ? { unavailable: noModel } : {}),

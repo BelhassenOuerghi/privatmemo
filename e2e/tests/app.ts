@@ -44,6 +44,20 @@ export async function start(page: Page, name = 'Alex'): Promise<void> {
   await expect(page.getByLabel('Message')).toBeVisible();
 }
 
+/**
+ * Sends the access form, the way a visitor does, and waits until the browser holds a pass. The
+ * answers go to the test server's local database.
+ */
+export async function grabCredits(page: Page): Promise<void> {
+  const form = page.getByRole('form', { name: 'Get replies from a real language model' });
+  await form.getByLabel('Email').fill('visitor@example.org');
+  await form.getByLabel('How did you hear about PrivatMemo?').fill('From the browser tests');
+  await form.getByLabel('What would you like to test?').fill('Everything');
+  await form.getByRole('button', { name: 'Grab your free credits' }).click();
+  await expect(form).toBeHidden();
+  await expect(page.getByText(/^Done: this browser has \d+ model messages a day/)).toBeVisible();
+}
+
 /** Sends a message and waits until its reply, with its record, is on the page. */
 export async function send(page: Page, text: string): Promise<void> {
   const replies = page.locator('.bubble-meta');
