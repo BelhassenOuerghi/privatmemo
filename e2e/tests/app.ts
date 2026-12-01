@@ -55,7 +55,11 @@ export async function grabCredits(page: Page): Promise<void> {
   await form.getByLabel('What would you like to test?').fill('Everything');
   await form.getByRole('button', { name: 'Grab your free credits' }).click();
   await expect(form).toBeHidden();
-  await expect(page.getByText(/^Done: this browser has \d+ model messages a day/)).toBeVisible();
+  // The confirmation takes the form's place, and the focus with it.
+  const done = page
+    .getByRole('status')
+    .filter({ hasText: /Done: this browser has \d+ model messages a day/ });
+  await expect(done).toBeFocused();
 }
 
 /** Sends a message and waits until its reply, with its record, is on the page. */

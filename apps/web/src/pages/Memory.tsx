@@ -211,7 +211,8 @@ export function MemoryPage() {
         <h2 style={{ fontSize: 17, fontWeight: 600 }}>Erase everything</h2>
         <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
           Deletes your profile, conversations and memories from this browser, and your answers to the access
-          form from the server. Download your memory first if you want to keep it.
+          form from the server: at once, or the next time PrivatMemo opens here if the server cannot be
+          reached. Download your memory first if you want to keep it.
         </p>
         <button
           type="button"

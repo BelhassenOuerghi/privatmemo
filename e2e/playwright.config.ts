@@ -1,6 +1,13 @@
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { defineConfig, devices } from '@playwright/test';
 
 const PORT = 8799;
+
+// A fresh local database and counters for every run, apart from the ones `pnpm dev` uses, so test
+// forms neither pile up there nor reach the day's limit on forms after many runs.
+const STATE = mkdtempSync(join(tmpdir(), 'privatmemo-e2e-'));
 
 /**
  * Browser tests against the app as it is deployed: the built web app, served by the Worker
@@ -16,8 +23,9 @@ const PORT = 8799;
  * are emptied on the command line, which wins over `apps/api/.dev.vars`: no provider is used here,
  * whatever keys a developer keeps in that file, so the tests never depend on a model's answer.
  *
- * The access form is real: its answers go to a local copy of the database, whose tables are created
- * first. Many tests send the form from the same address, so the limit per network is raised here.
+ * The access form is real: its answers go to a local copy of the database, made new for each run in a
+ * temporary folder, whose tables are created first. Many tests send the form from the same address,
+ * so the limit per network is raised here.
  */
 export default defineConfig({
   testDir: './tests',
@@ -34,8 +42,8 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: {
     command: [
-      'pnpm --filter @privatmemo/api exec wrangler d1 migrations apply DB --local',
-      `pnpm --filter @privatmemo/api exec wrangler dev --local --var GROQ_MODEL: --var WORKERS_AI_MODEL: --var OPENROUTER_MODEL: --var DAILY_FORMS_PER_NETWORK:100000 --port ${PORT}`,
+      `pnpm --filter @privatmemo/api exec wrangler d1 migrations apply DB --local --persist-to ${STATE}`,
+      `pnpm --filter @privatmemo/api exec wrangler dev --local --persist-to ${STATE} --var GROQ_MODEL: --var WORKERS_AI_MODEL: --var OPENROUTER_MODEL: --var DAILY_FORMS_PER_NETWORK:100000 --port ${PORT}`,
     ].join(' && '),
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: !process.env.CI,

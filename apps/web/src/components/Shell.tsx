@@ -90,7 +90,7 @@ export function Shell({
   const erase = () => {
     if (
       window.confirm(
-        'This deletes your profile, conversations and memories from this browser. It cannot be undone.',
+        'This deletes your profile, conversations and memories from this browser, and your answers to the access form from the server. It cannot be undone.',
       )
     ) {
       void eraseEverything().then(() => navigate('/'));

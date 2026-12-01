@@ -7,7 +7,7 @@ import { createEmbedderSwitch } from '../src/embedding/embedderSwitch';
 import { sharedActivity } from '../src/lib/activity';
 import type { ApiClient } from '../src/lib/api';
 import { Landing } from '../src/pages/Landing';
-import { DELETE_RESULT, STATE_LABEL } from '../src/pages/Usage';
+import { DELETE_RESULT, NO_PASS_HERE, STATE_LABEL } from '../src/pages/Usage';
 import { AppContext, type AppContextValue, AppProvider, noticeFor, type Services } from '../src/state';
 import { type AppData, InMemoryStore, type StoredMessage } from '../src/storage/store';
 import { HAS_PASS } from './fakeAccess';
@@ -506,6 +506,7 @@ describe('the access form', () => {
     expect(fine).toContain('Nobody will email you');
     expect(fine).toContain('deleted a year after the form');
     expect(fine).toContain('Usage page');
+    expect(fine).not.toContain('at once');
   });
 
   it('enables its button only for an address and two answers', () => {
@@ -518,9 +519,24 @@ describe('the access form', () => {
     expect(readyToSend({ ...ok, wantsToTest: '' })).toBe(false);
   });
 
-  it('explains each refusal in words', () => {
-    expect(Object.keys(PROBLEM).sort()).toEqual(['invalid', 'limit', 'offline']);
+  it('explains each refusal in words, without blaming the address for every one', () => {
+    expect(Object.keys(PROBLEM).sort()).toEqual(['failed', 'invalid', 'limit', 'offline']);
     expect(PROBLEM.limit).toContain('tomorrow');
+    expect(PROBLEM.invalid).toContain('2 to 200 characters');
+    expect(PROBLEM.failed).not.toContain('reached');
+  });
+
+  it('says why its button is disabled, and that no model is configured when none is', () => {
+    const html = renderWithoutPass('/app');
+    expect(html).toContain('Fill in all three: an email address and two answers of at least 2 characters.');
+    // The button waits for the server's own check; the browser's stricter one must not block the form.
+    expect(html).toMatch(/<form[^>]*noValidate=""/);
+  });
+
+  it('says on the landing page what is kept: the answers to the form, for a year', () => {
+    const card = textBetween(renderToString(<Landing onStart={() => {}} />), 'What we keep', 'Private mode');
+    expect(card).toContain('Your answers to the access form, for a year');
+    expect(card).not.toMatch(/Nothing you write\./);
   });
 
   it('is described on the Usage page: what is stored, and a way to delete it', () => {
@@ -529,12 +545,14 @@ describe('the access form', () => {
     expect(withPass).toContain('Nobody will email you');
     const without = renderWithoutPass('/app/usage');
     expect(textBetween(without, 'Your answers to the access form', 'Recent replies')).toContain(
-      'has not sent the access form, so nothing about you is stored',
+      'This browser holds no pass, so there is nothing here to delete',
     );
+    expect(NO_PASS_HERE).toContain('deleted a year after their form');
     expect(textBetween(without, 'Model messages left today', 'Requests left today')).toContain(
       'This browser has no free credits yet',
     );
-    expect(Object.keys(DELETE_RESULT).sort()).toEqual(['deleted', 'none', 'offline']);
+    expect(Object.keys(DELETE_RESULT).sort()).toEqual(['deleted', 'later', 'none']);
+    expect(DELETE_RESULT.later).toContain('next time PrivatMemo opens');
   });
 
   it("puts the pass's messages, not the network's requests, in the sidebar", () => {
@@ -565,8 +583,7 @@ describe('a reply scripted for want of a pass', () => {
       ),
     };
     const html = render('/app', noPassReply);
-    expect(html).toContain('Nothing was sent: replies come from a model once this browser has free credits');
-    expect(html).toContain('below the message box');
+    expect(html).toContain('Nothing was sent: this browser had no free credits from the access form yet');
     expect(html).not.toContain('no model answered');
   });
 });
@@ -576,6 +593,8 @@ describe('noticeFor', () => {
     expect(noticeFor({ reason: 'no_model', posted: true })).toBeNull();
     expect(noticeFor({ reason: 'no_pass', posted: false })).toBeNull();
     expect(noticeFor({ reason: 'no_pass', posted: true })).toContain('no longer knows');
+    // Another tab has already put a new pass in place: the next message uses it, so nothing to say.
+    expect(noticeFor({ reason: 'no_pass', posted: true }, true)).toBeNull();
     expect(noticeFor({ reason: 'pass_used', posted: true })).toContain("today's model messages");
     expect(noticeFor({ reason: 'quota', posted: true })).toContain('budget');
     expect(noticeFor({ reason: 'offline', posted: false })).toContain('could not be reached');

@@ -56,8 +56,17 @@ export interface AccessAnswers {
 
 export type AccessResult =
   | { ok: true; messagesPerDay: number }
-  /** `invalid`: the server refused an answer. `limit`: too many forms today. `offline`: no answer. */
-  | { ok: false; reason: 'invalid' | 'limit' | 'offline' };
+  /**
+   * `invalid`: the server refused an answer. `limit`: too many forms today. `failed`: the server
+   * answered with an error. `offline`: no answer in time.
+   */
+  | { ok: false; reason: 'invalid' | 'limit' | 'failed' | 'offline' };
+
+/**
+ * What deleting the answers came to. Either way this browser has stopped using the pass. `later`: the
+ * server could not be reached, so the deletion is tried again each time the app opens.
+ */
+export type DeleteResult = 'deleted' | 'none' | 'later';
 
 export interface ApiClient {
   /** `signal` gives the request up from outside. A request given up before it was sent counts as not sent. */
@@ -76,10 +85,12 @@ export interface ApiClient {
   /** Sends the access form. On success this browser keeps the pass it gets back. */
   requestAccess(answers: AccessAnswers): Promise<AccessResult>;
   /**
-   * Deletes this browser's answers to the access form on the server, and forgets the pass.
-   * `none` when there was nothing to delete; `offline` when the server could not be asked, and the pass is kept.
+   * Stops using this browser's pass at once, and deletes its answers to the access form on the server:
+   * now, or the next time the app opens if the server cannot be reached.
    */
-  deleteAccess(): Promise<'deleted' | 'none' | 'offline'>;
+  deleteAccess(): Promise<DeleteResult>;
+  /** Tries again the deletions the server could not be reached for. */
+  finishDeletions(): Promise<void>;
   /** Whether this browser holds a pass, and a way to hear when that changes. */
   hasPass(): boolean;
   onPassChange(listener: () => void): () => void;
@@ -100,6 +111,10 @@ export interface ApiClientOptions {
   extractTimeoutMs?: number;
   /** Where the access pass is kept. Without one, nothing is ever sent to a model. */
   pass?: PassStore;
+  /** Where passes still to be deleted on the server are kept, separated by spaces. */
+  deleting?: PassStore;
+  /** Give up on sending the access form, or a deletion, after this long. */
+  accessTimeoutMs?: number;
 }
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
@@ -135,7 +150,44 @@ export function createApiClient(
     connectTimeoutMs = 120_000,
     extractTimeoutMs = 75_000,
     pass: passes = memoryPass(),
+    deleting = memoryPass(),
+    accessTimeoutMs = 20_000,
   } = options;
+
+  /** A fetch that is given up after `ms`. */
+  const timed = async (url: string, init: RequestInit, ms: number): Promise<Response> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      return await fetchImpl(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const toDelete = () => (deleting.get() ?? '').split(' ').filter((pass) => PASS.test(pass));
+  const keepDeleting = (pass: string, keep: boolean) => {
+    const rest = toDelete().filter((other) => other !== pass);
+    const next = keep ? [...rest, pass] : rest;
+    if (next.length > 0) deleting.set(next.join(' '));
+    else deleting.clear();
+  };
+
+  /** Asks the server to delete one pass's answers. `unreachable` when it could not be asked. */
+  const sendDeletion = async (pass: string): Promise<'deleted' | 'none' | 'unreachable'> => {
+    try {
+      const response = await timed(
+        `${base}/api/access`,
+        { method: 'DELETE', headers: bearer(pass) },
+        accessTimeoutMs,
+      );
+      if (response.status === 204) return 'deleted';
+      if (response.status === 404 || response.status === 401) return 'none';
+      return 'unreachable';
+    } catch {
+      return 'unreachable';
+    }
+  };
 
   /** Forgets a pass the server no longer knows, unless another tab has put a new one in its place. */
   const forget = (pass: string) => {
@@ -274,16 +326,16 @@ export function createApiClient(
 
     async requestAccess(answers) {
       try {
-        const response = await fetchImpl(`${base}/api/access`, {
-          method: 'POST',
-          headers: JSON_HEADERS,
-          body: JSON.stringify(answers),
-        });
+        const response = await timed(
+          `${base}/api/access`,
+          { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(answers) },
+          accessTimeoutMs,
+        );
         if (response.status === 400 || response.status === 413) return { ok: false, reason: 'invalid' };
         if (response.status === 429) return { ok: false, reason: 'limit' };
-        if (!response.ok) return { ok: false, reason: 'offline' };
+        if (!response.ok) return { ok: false, reason: 'failed' };
         const body = (await response.json()) as { pass?: unknown; messagesPerDay?: unknown };
-        if (typeof body.pass !== 'string' || !PASS.test(body.pass)) return { ok: false, reason: 'offline' };
+        if (typeof body.pass !== 'string' || !PASS.test(body.pass)) return { ok: false, reason: 'failed' };
         passes.set(body.pass);
         return {
           ok: true,
@@ -297,19 +349,19 @@ export function createApiClient(
     async deleteAccess() {
       const pass = passes.get();
       if (!pass) return 'none';
-      try {
-        const response = await fetchImpl(`${base}/api/access`, { method: 'DELETE', headers: bearer(pass) });
-        if (response.status === 204) {
-          forget(pass);
-          return 'deleted';
-        }
-        if (response.status === 404 || response.status === 401) {
-          forget(pass);
-          return 'none';
-        }
-        return 'offline';
-      } catch {
-        return 'offline';
+      // From here on this browser does not use the pass for anything but its deletion. It is put aside
+      // before the pass is cleared, so that a page closed in between still deletes it next time.
+      keepDeleting(pass, true);
+      forget(pass);
+      const result = await sendDeletion(pass);
+      if (result === 'unreachable') return 'later';
+      keepDeleting(pass, false);
+      return result;
+    },
+
+    async finishDeletions() {
+      for (const pass of toDelete()) {
+        if ((await sendDeletion(pass)) !== 'unreachable') keepDeleting(pass, false);
       }
     },
 

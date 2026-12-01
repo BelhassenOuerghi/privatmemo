@@ -5,9 +5,14 @@ import { useApp } from '../state';
 export const DELETE_RESULT = {
   deleted:
     'Deleted. This browser has no free credits any more; fill the form in the chat again for model replies.',
-  none: 'The server had nothing stored for this browser any more.',
-  offline: 'The server could not be reached, so nothing was deleted. Please try again in a moment.',
+  none: 'The server had nothing stored for this pass any more. This browser has no free credits now.',
+  later:
+    'The server could not be reached. This browser no longer uses the pass, and will ask the server to delete your answers the next time PrivatMemo opens here.',
 } as const;
+
+/** What the page says when this browser holds no pass. It cannot know about forms sent any other way. */
+export const NO_PASS_HERE =
+  "This browser holds no pass, so there is nothing here to delete. Answers sent from another browser, or before this browser's storage was cleared, are deleted a year after their form.";
 
 /** What each state is called on the page. None of them says that a provider works: the server does not try them. */
 export const STATE_LABEL = {
@@ -144,8 +149,9 @@ export function Usage() {
           <>
             <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
               Stored in this project's database, in the EU: your email address, how you heard of PrivatMemo,
-              what you wanted to test, when you sent the form, and how many model messages this browser has
-              used today. Nobody will email you. They are deleted a year after the form, or now:
+              what you wanted to test, when you sent the form, and the last day this browser used its pass,
+              with how many model messages it used that day. Nobody will email you. They are deleted a year
+              after the form, or now (Cloudflare keeps a restore history of the database for 7 days):
             </p>
             <button
               type="button"
@@ -159,14 +165,7 @@ export function Usage() {
           </>
         ) : (
           <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
-            {deleted === 'deleted' || deleted === 'none'
-              ? DELETE_RESULT[deleted]
-              : 'This browser has not sent the access form, so nothing about you is stored on the server.'}
-          </p>
-        )}
-        {deleted === 'offline' && (
-          <p role="alert" className="note" style={{ marginTop: 14 }}>
-            {DELETE_RESULT.offline}
+            {deleted ? DELETE_RESULT[deleted] : NO_PASS_HERE}
           </p>
         )}
       </div>

@@ -103,8 +103,8 @@ export function Inspector({
           )}
           {inspection.delivery === 'no-pass' && (
             <p className="note">
-              Nothing was sent: replies come from a model once this browser has free credits from the form
-              below the message box. This reply was scripted on this device.
+              Nothing was sent: this browser had no free credits from the access form yet, so the reply was
+              scripted on this device.
             </p>
           )}
           {inspection.sent && (

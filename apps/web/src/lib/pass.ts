@@ -1,7 +1,7 @@
 /**
- * The access pass this browser holds, if any: what the access form gives back, and what model requests
- * carry. It is kept in `localStorage`, apart from the memories and conversations, so it is not part of a
- * download of the memory, and every tab of the app sees the same one.
+ * The access pass this browser holds, if any: what the access form gives back, and what requests to the
+ * server carry. It is kept in `localStorage`, apart from the memories and conversations, so it is not part
+ * of a download of the memory, and every tab of the app sees the same one.
  */
 export interface PassStore {
   get(): string | null;
@@ -13,7 +13,14 @@ export interface PassStore {
 
 export const PASS_KEY = 'privatmemo.pass';
 
-/** A pass kept in memory only. Used in tests, and when the browser refuses to store anything. */
+/**
+ * Passes whose answers are still to be deleted on the server, because it could not be reached when the
+ * visitor asked. They are never sent with a request to a model, only with the deletion, which is tried
+ * again each time the app opens.
+ */
+export const DELETING_KEY = 'privatmemo.passes-to-delete';
+
+/** A value kept in memory only. Used in tests, and when the browser refuses to store anything. */
 export function memoryPass(initial: string | null = null): PassStore {
   let pass = initial;
   const listeners = new Set<() => void>();
@@ -38,12 +45,19 @@ export function memoryPass(initial: string | null = null): PassStore {
 }
 
 /**
- * The pass kept in this browser's `localStorage`. It is read every time, so a pass set or cleared by
- * another tab counts at once. If storage cannot be used at all, the pass lasts as long as the page.
+ * A value kept under `key` in this browser's `localStorage`. It is read every time, so a change made by
+ * another tab counts at once. If storage cannot be used at all (some browsers throw as soon as
+ * `localStorage` is touched when site data is blocked), it lasts as long as the page.
  */
-export function browserPass(storage: Storage = window.localStorage, target: EventTarget = window): PassStore {
+export function browserPass(
+  key: string = PASS_KEY,
+  storage: () => Storage = () => window.localStorage,
+  target: EventTarget | undefined = typeof window === 'undefined' ? undefined : window,
+): PassStore {
+  let store: Storage;
   try {
-    storage.getItem(PASS_KEY);
+    store = storage();
+    store.getItem(key);
   } catch {
     return memoryPass();
   }
@@ -51,22 +65,23 @@ export function browserPass(storage: Storage = window.localStorage, target: Even
   const changed = () => {
     for (const listener of listeners) listener();
   };
-  target.addEventListener('storage', (event) => {
-    if ((event as StorageEvent).key === PASS_KEY || (event as StorageEvent).key === null) changed();
+  target?.addEventListener('storage', (event) => {
+    const changedKey = (event as StorageEvent).key;
+    if (changedKey === key || changedKey === null) changed();
   });
-  // Only used when storing failed (a full or locked storage), so the pass at least lasts the page.
+  // Only used when storing failed (a full or locked storage), so the value at least lasts the page.
   let unsaved: string | null = null;
   return {
     get: () => {
       try {
-        return storage.getItem(PASS_KEY) ?? unsaved;
+        return store.getItem(key) ?? unsaved;
       } catch {
         return unsaved;
       }
     },
     set(pass) {
       try {
-        storage.setItem(PASS_KEY, pass);
+        store.setItem(key, pass);
         unsaved = null;
       } catch {
         unsaved = pass;
@@ -76,7 +91,7 @@ export function browserPass(storage: Storage = window.localStorage, target: Even
     clear() {
       unsaved = null;
       try {
-        storage.removeItem(PASS_KEY);
+        store.removeItem(key);
       } catch {
         // Nothing was stored, so there is nothing to remove.
       }

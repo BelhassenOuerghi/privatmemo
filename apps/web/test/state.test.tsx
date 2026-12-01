@@ -451,33 +451,34 @@ describe('two tabs of the same browser', () => {
 });
 
 describe('the access form', () => {
-  it('erasing everything also deletes the answers on the server', async () => {
-    const deleteAccess = vi.fn(async () => 'deleted' as const);
+  it('erases this browser first, without waiting for the server, then asks it to delete the answers', async () => {
+    // A server that never answers: the erase must not wait on it.
+    const deleteAccess = vi.fn(() => new Promise<never>(() => {}));
     const { app, store } = await setup(async () => reply, { deleteAccess });
+    const order: string[] = [];
+    const clear = store.clear.bind(store);
+    store.clear = async () => {
+      order.push('clear');
+      await clear();
+    };
+    deleteAccess.mockImplementation(() => {
+      order.push('delete');
+      return new Promise<never>(() => {});
+    });
     await app.eraseEverything();
-    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect(order).toEqual(['clear', 'delete']);
     expect((await store.load()).profile).toBeNull();
-  });
-
-  it('erases this browser even when the server cannot be reached to delete the answers', async () => {
-    const deleteAccess = vi.fn(async () => 'offline' as const);
-    const { app, store } = await setup(async () => reply, { deleteAccess });
-    await app.eraseEverything();
-    expect(deleteAccess).toHaveBeenCalledOnce();
     expect((await store.load()).memories).toEqual([]);
   });
 
-  it('sends the form and deletes the answers through the API, and reads the health again after each', async () => {
-    const health = vi.fn(async () => null);
+  it('sends the form and deletes the answers through the API', async () => {
     const requestAccess = vi.fn(async () => ({ ok: true as const, messagesPerDay: 20 }));
-    const deleteAccess = vi.fn(async () => 'deleted' as const);
-    const { app } = await setup(async () => reply, { health, requestAccess, deleteAccess });
-    const before = health.mock.calls.length;
+    const deleteAccess = vi.fn(async () => 'later' as const);
+    const { app } = await setup(async () => reply, { requestAccess, deleteAccess });
     const answers = { email: 'ada@example.org', heardFrom: 'A talk', wantsToTest: 'Recall' };
     expect(await app.requestAccess(answers)).toEqual({ ok: true, messagesPerDay: 20 });
     expect(requestAccess).toHaveBeenCalledWith(answers);
-    expect(await app.deleteAccess()).toBe('deleted');
-    expect(health.mock.calls.length).toBe(before + 2);
+    expect(await app.deleteAccess()).toBe('later');
   });
 
   it('reports whether this browser holds a pass', async () => {

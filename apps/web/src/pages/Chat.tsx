@@ -19,9 +19,15 @@ function summary(message: StoredMessage): string {
 }
 
 export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
-  const { data, pending, notice, dismissNotice, send, draft, setDraft, hasPass } = useApp();
+  const { data, pending, notice, dismissNotice, send, draft, setDraft, hasPass, health } = useApp();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  // Messages a day the form has just given, shown where the form was, with the focus moved there.
+  const [granted, setGranted] = useState<number | null>(null);
+  const grantedRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (granted !== null) grantedRef.current?.focus();
+  }, [granted]);
 
   const profile = data?.profile ?? null;
   const companion = data?.companions.find((persona) => persona.id === profile?.activeCompanionId) ?? null;
@@ -158,7 +164,15 @@ export function Chat({ onOpenMemory }: { onOpenMemory: () => void }) {
             Standard mode: for every reply, the Inspector lists under "Sent to the model" what left this
             browser.
           </p>
-          {!hasPass && <AccessForm />}
+          {!hasPass && <AccessForm onGranted={setGranted} />}
+          {hasPass && granted !== null && (
+            <div className="card access-card" role="status" tabIndex={-1} ref={grantedRef}>
+              <strong>Done: this browser has {granted} model messages a day.</strong>{' '}
+              {health?.modelAvailable === false
+                ? 'No model is configured on this server at the moment, so replies stay scripted for now.'
+                : 'Replies now come from a language model.'}
+            </div>
+          )}
         </div>
 
         <Inspector inspection={selected?.inspection ?? null} highlighted={tourStep === 2} />

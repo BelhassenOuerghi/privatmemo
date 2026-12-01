@@ -226,7 +226,10 @@ export function Landing({ onStart }: { onStart: () => void }) {
                 <dt>To write a reply</dt>
                 <dd>Your message and the few memories it needs go to an AI provider</dd>
                 <dt>What we keep</dt>
-                <dd>Nothing you write. A daily request counter, by anonymous hash.</dd>
+                <dd>
+                  Nothing you write to a companion. Your answers to the access form, for a year. A daily
+                  request counter, by anonymous hash.
+                </dd>
               </dl>
             </div>
             <div className="mode on-night">

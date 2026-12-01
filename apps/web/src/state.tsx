@@ -12,7 +12,7 @@ import {
 } from 'react';
 import type { EmbedderSwitch, RecallState } from './embedding/embedderSwitch';
 import type { TabActivity, TabStatus } from './lib/activity';
-import type { AccessAnswers, AccessResult, ApiClient, Health } from './lib/api';
+import type { AccessAnswers, AccessResult, ApiClient, DeleteResult, Health } from './lib/api';
 import { sendMessage } from './lib/chatController';
 import { monotonicClock } from './lib/clock';
 import type { AppData, AppStore, Profile } from './storage/store';
@@ -51,8 +51,8 @@ export interface AppContextValue {
   hasPass: boolean;
   /** Sends the access form, and on success says how many model messages a day the pass gives. */
   requestAccess(answers: AccessAnswers): Promise<AccessResult>;
-  /** Deletes this browser's answers to the access form on the server, and forgets the pass. */
-  deleteAccess(): Promise<'deleted' | 'none' | 'offline'>;
+  /** Stops using this browser's pass, and deletes its answers to the access form on the server. */
+  deleteAccess(): Promise<DeleteResult>;
   /** A one-line explanation when something could not be done as usual. */
   notice: string | null;
   /** The memory most recently forgotten, kept so the action can be undone. */
@@ -106,8 +106,6 @@ const NOTICES = {
   no_pass:
     "The server no longer knows this browser's access pass, so this reply is scripted. Fill the form again for replies from a model.",
   offline: 'The model service could not be reached, so this reply is scripted. Your memory still works.',
-  eraseKeptAccess:
-    'Your answers to the access form could not be deleted when this browser was erased, because the server could not be reached. Delete them on the Usage page, or they are deleted a year after the form.',
   failed:
     'Something went wrong while this browser was saving. What was saved is shown below; please send your message again.',
 } as const;
@@ -115,13 +113,15 @@ const NOTICES = {
 /**
  * The notice for a reply that no model wrote, or null when none is needed: when no model is configured
  * at all, or when this browser simply has no pass yet, which the access form under the message box says.
+ * A pass the server refused needs no notice either when another tab has already put a new one in its
+ * place (`hasPassNow`): the next message uses that.
  */
-export function noticeFor(unavailable: {
-  reason: keyof typeof NOTICES | 'no_model';
-  posted: boolean;
-}): string | null {
+export function noticeFor(
+  unavailable: { reason: Exclude<keyof typeof NOTICES, 'failed'> | 'no_model'; posted: boolean },
+  hasPassNow = false,
+): string | null {
   if (unavailable.reason === 'no_model') return null;
-  if (unavailable.reason === 'no_pass' && !unavailable.posted) return null;
+  if (unavailable.reason === 'no_pass' && (!unavailable.posted || hasPassNow)) return null;
   return NOTICES[unavailable.reason];
 }
 
@@ -175,16 +175,25 @@ export function AppProvider({
     );
   }, [store]);
 
+  const refreshHealth = useCallback(() => {
+    void api.health().then((status) => {
+      if (mounted.current) setHealth(status);
+    });
+  }, [api]);
+
   useEffect(() => {
     mounted.current = true;
     void loadFromStorage();
-    void api.health().then((result) => {
-      if (mounted.current) setHealth(result);
-    });
+    refreshHealth();
+    // Deletions the server could not be reached for, after an erase or "Delete my answers".
+    void api.finishDeletions();
+    // When the pass changes (the form, a deletion, or another tab), what it has left changes too.
+    const stopListening = api.onPassChange(refreshHealth);
     return () => {
       mounted.current = false;
+      stopListening();
     };
-  }, [loadFromStorage, api]);
+  }, [loadFromStorage, api, refreshHealth]);
 
   const startRecall = useCallback(() => embedders.start(), [embedders]);
 
@@ -343,16 +352,16 @@ export function AppProvider({
               }
             : latest,
         );
-        const notice = result.unavailable ? noticeFor(result.unavailable) : null;
+        const notice = result.unavailable ? noticeFor(result.unavailable, api.hasPass()) : null;
         if (notice) setNotice(notice);
         // Read the profile again: the tour may have been skipped while the reply was being written.
         const latestProfile = dataRef.current?.profile;
         if (latestProfile?.tourStep === 1 && activity.status() === 'active' && !stop.signal.aborted) {
           await saveProfile({ ...latestProfile, tourStep: 2 });
         }
-        void api.health().then((status) => {
-          if (mounted.current) setHealth(status);
-        });
+        // Only a turn that reached the server can have changed what is left. One that sent nothing does
+        // not ask either, so the server does not learn when a message was written.
+        if (!result.unavailable || result.unavailable.posted) refreshHealth();
       } catch (error) {
         // A turn that ended because another tab took over is not a failure. That tab shows what
         // is stored; this one is paused and reads storage again when it is used next.
@@ -368,7 +377,7 @@ export function AppProvider({
         setPending(null);
       }
     },
-    [store, api, embedders, saveProfile, clock, activity, mayWrite],
+    [store, api, embedders, saveProfile, clock, activity, mayWrite, refreshHealth],
   );
 
   const forget = useCallback(
@@ -437,43 +446,30 @@ export function AppProvider({
     [store, mayWrite],
   );
 
-  const refreshHealth = useCallback(() => {
-    void api.health().then((status) => {
-      if (mounted.current) setHealth(status);
-    });
-  }, [api]);
+  // Health is read again by the pass listener above, whenever these change the pass.
+  const requestAccess = useCallback((answers: AccessAnswers) => api.requestAccess(answers), [api]);
+  const deleteAccess = useCallback(() => api.deleteAccess(), [api]);
 
-  const requestAccess = useCallback(
-    async (answers: AccessAnswers) => {
-      const result = await api.requestAccess(answers);
-      if (result.ok && mounted.current) {
-        setNotice(
-          `Done: this browser has ${result.messagesPerDay} model messages a day. Replies now come from a language model.`,
-        );
-        refreshHealth();
-      }
-      return result;
-    },
-    [api, refreshHealth],
-  );
-
-  const deleteAccess = useCallback(async () => {
-    const result = await api.deleteAccess();
-    refreshHealth();
-    return result;
-  }, [api, refreshHealth]);
-
+  const [erasing, setErasing] = useState(false);
   const eraseEverything = useCallback(async () => {
     if (busyRef.current || !(await mayWrite())) return;
-    // The answers to the access form are erased too: they are the one thing about this visitor
-    // that is kept anywhere else.
-    const access = await api.deleteAccess();
-    await store.clear();
-    setLastForgotten(null);
-    setNotice(access === 'offline' ? NOTICES.eraseKeptAccess : null);
-    setData({ profile: null, companions: [], messages: [], memories: [] });
-    refreshHealth();
-  }, [store, api, mayWrite, refreshHealth]);
+    busyRef.current = true;
+    setErasing(true);
+    try {
+      // This browser first, at once: nothing here waits on the network.
+      await store.clear();
+      setLastForgotten(null);
+      setNotice(null);
+      setData({ profile: null, companions: [], messages: [], memories: [] });
+      // Then the answers to the access form, the one thing about this visitor kept anywhere else. The
+      // pass stops being used at once, before anything is sent. The deletion itself is not waited for:
+      // if the server cannot be reached, it is tried again the next time the app opens.
+      void api.deleteAccess();
+    } finally {
+      busyRef.current = false;
+      setErasing(false);
+    }
+  }, [store, api, mayWrite]);
 
   const dismissNotice = useCallback(() => setNotice(null), []);
 
@@ -483,7 +479,7 @@ export function AppProvider({
       storageFailed,
       retryStorage: loadFromStorage,
       pending,
-      busy: pending !== null,
+      busy: pending !== null || erasing,
       health,
       hasPass,
       requestAccess,
@@ -512,6 +508,7 @@ export function AppProvider({
       storageFailed,
       loadFromStorage,
       pending,
+      erasing,
       health,
       hasPass,
       requestAccess,

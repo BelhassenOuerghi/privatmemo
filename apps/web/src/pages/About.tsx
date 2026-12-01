@@ -70,9 +70,10 @@ export function About() {
             <span style={{ fontWeight: 500 }}>Your answers to the access form</span>
             <span>
               To this project's server, which keeps them in a database in the EU: your email address, how you
-              heard of PrivatMemo, what you want to test, and how many model messages this browser has used
-              today. They are kept for a year, or deleted at once from the Usage page, and nobody will email
-              you. The browser keeps the pass the form gives; the server keeps only a hash of it.
+              heard of PrivatMemo, what you want to test, and the last day this browser used its pass, with
+              how many model messages it used that day. They are kept for a year, or deleted earlier from the
+              Usage page (Cloudflare keeps a restore history of the database for 7 days), and nobody will
+              email you. The browser keeps the pass the form gives; the server keeps only a hash of it.
             </span>
           </div>
           <div style={{ gridTemplateColumns: '1.4fr 2.6fr' }}>

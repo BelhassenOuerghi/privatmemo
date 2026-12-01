@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { browserPass, memoryPass, PASS_KEY } from '../src/lib/pass';
+import { browserPass, DELETING_KEY, memoryPass, PASS_KEY } from '../src/lib/pass';
 
 /** The part of `localStorage` the pass uses, backed by a Map, with a switch to make it fail. */
 function fakeStorage() {
@@ -22,7 +22,7 @@ function fakeStorage() {
 describe('browserPass', () => {
   it('keeps the pass under its own key, and reads it again every time', () => {
     const { map, storage } = fakeStorage();
-    const pass = browserPass(storage, new EventTarget());
+    const pass = browserPass(PASS_KEY, () => storage, new EventTarget());
     expect(pass.get()).toBeNull();
     pass.set('abc');
     expect(map.get(PASS_KEY)).toBe('abc');
@@ -35,7 +35,7 @@ describe('browserPass', () => {
 
   it('tells its listeners about changes here and in other tabs, and stops when asked', () => {
     const target = new EventTarget();
-    const pass = browserPass(fakeStorage().storage, target);
+    const pass = browserPass(PASS_KEY, () => fakeStorage().storage, target);
     const listener = vi.fn();
     const stop = pass.subscribe(listener);
     pass.set('abc');
@@ -51,7 +51,7 @@ describe('browserPass', () => {
 
   it('keeps the pass for the page when it cannot be stored, and works without storage at all', () => {
     const { failing, storage } = fakeStorage();
-    const pass = browserPass(storage, new EventTarget());
+    const pass = browserPass(PASS_KEY, () => storage, new EventTarget());
     failing.set = true;
     pass.set('abc');
     expect(pass.get()).toBe('abc');
@@ -62,9 +62,27 @@ describe('browserPass', () => {
 
     const blocked = fakeStorage();
     blocked.failing.get = true;
-    const fallback = browserPass(blocked.storage, new EventTarget());
+    const fallback = browserPass(PASS_KEY, () => blocked.storage, new EventTarget());
     fallback.set('xyz');
     expect(fallback.get()).toBe('xyz');
+  });
+});
+
+describe('browserPass when the browser blocks storage', () => {
+  it('falls back to memory when merely reaching localStorage throws, instead of failing the page', () => {
+    const pass = browserPass(PASS_KEY, () => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    });
+    expect(pass.get()).toBeNull();
+    pass.set('abc');
+    expect(pass.get()).toBe('abc');
+  });
+
+  it('keeps passes to delete under a key of their own', () => {
+    const { map, storage } = fakeStorage();
+    browserPass(DELETING_KEY, () => storage, new EventTarget()).set('a b');
+    expect(map.get(DELETING_KEY)).toBe('a b');
+    expect(map.has(PASS_KEY)).toBe(false);
   });
 });
 
