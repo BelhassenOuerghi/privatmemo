@@ -1,8 +1,7 @@
 /**
- * Scripted replies for when no language model can be reached (none configured,
- * the daily budget is used up, or the visitor is offline). The memory system
- * still runs for real in this mode; only the wording of the reply is canned,
- * and the reply says so.
+ * Scripted replies, written on the device whenever no language model writes one
+ * (see `DEMO_NOTICE` for the cases). The memory system still runs for real in
+ * this mode; only the wording of the reply is canned, and the reply says so.
  */
 export interface DemoReplyInput {
   userName: string;
@@ -22,7 +21,13 @@ function joinList(items: readonly string[]): string {
   return `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
 }
 
-export const DEMO_NOTICE = 'This is a scripted reply, because no language model answered.';
+/**
+ * Said at the end of every scripted reply. It gives no reason, because the reasons differ: no pass yet,
+ * nothing configured, the server out of reach, the server refusing the request (a daily limit used up,
+ * a pass it no longer knows), or a provider that received the prompt and did not answer. The Inspector,
+ * and a notice for some of them, say what is known.
+ */
+export const DEMO_NOTICE = 'This is a scripted reply, written on this device, not by a language model.';
 
 export function demoReply({ userName, saved, used }: DemoReplyInput): string {
   const name = userName.trim();
