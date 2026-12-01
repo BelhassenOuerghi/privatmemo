@@ -63,6 +63,7 @@ On the configured model, with one prompt:
 - **Requests stall.** Allowed to wait, 2 of 14 took nine seconds or more before the response began, one of them more than 25. Through this API, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17. The 21 include the three of the first conversation that was tried, where the stall was first seen.
 - **The option was never seen to act.** With it, 28 of 28 responses began within a second and none was refused. Refusing is all the option does, so the difference from the 14 can be chance.
 - **A response that has begun can still be slow.** In both groups some replies took several seconds, up to about twelve, to produce their first word.
+- **On the deployed Worker no stall was seen.** Later the same night, around midnight UTC, the 21 replies observed over eight short sessions on the live site all began within about a second and were complete in under two. That is another hour and another path, with no local Worker in between. It does not show that the stalls above came from running locally, or that they will not happen there.
 
 On another model, `@cf/meta/llama-4-scout-17b-16e-instruct`:
 
