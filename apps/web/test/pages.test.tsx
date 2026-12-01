@@ -1,4 +1,4 @@
-import { DEMO_NOTICE, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
+import { DEMO_NOTICE, demoReply, HashingEmbedder, type Memory, STARTER_PERSONAS } from '@privatmemo/core';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/App';
@@ -57,7 +57,8 @@ const messages: StoredMessage[] = [
     id: 'a1',
     companionId: 'mira',
     role: 'assistant',
-    text: 'Noted, Alex.',
+    // What the app really writes for a scripted reply, so that pages are tested with its own note.
+    text: demoReply({ userName: 'Alex', saved: ['Lives in Berlin'], used: [] }),
     createdAt: NOW + 1,
     inspection: {
       used: [
@@ -379,8 +380,8 @@ describe('honest copy', () => {
     const html = render('/app');
     expect(html).toContain('no model reply');
     expect(html).not.toContain('no model call');
-    expect(DEMO_NOTICE).toMatch(/scripted reply, written on this device, not by a language model/);
-    expect(DEMO_NOTICE).not.toMatch(/because|connected|called|answered/);
+    expect(DEMO_NOTICE).toBe('This is a scripted reply, written on this device, not by a language model.');
+    expect(DEMO_NOTICE).not.toMatch(/because|since|connected|called|answered/i);
   });
 
   it('calls a provider configured, not ready or connected, since the server does not try it', () => {
@@ -586,6 +587,8 @@ describe('a reply scripted for want of a pass', () => {
     const html = render('/app', noPassReply);
     expect(html).toContain('Nothing was sent: this browser held no pass from the access form');
     expect(html).not.toContain('no model answered');
+    // The reply on the page carries the note, which gives no reason that could be wrong here.
+    expect(html).toContain(DEMO_NOTICE);
   });
 });
 

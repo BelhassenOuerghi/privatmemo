@@ -3,7 +3,8 @@
  *
  * 1. Recall: embed the message and rank what is already known.
  * 2. Reply: send the persona, the recalled memories and recent turns to the
- *    model. If no model can be reached, write a scripted reply instead.
+ *    model. If there is no pass to ask one with, or no model replies, write a
+ *    scripted reply instead.
  * 3. Learn: extract memories from the message and reconcile them with what is
  *    known (add, reinforce or replace).
  *
