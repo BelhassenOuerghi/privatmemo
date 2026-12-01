@@ -9,6 +9,7 @@ import {
   retentionCutoff,
 } from '../src/access';
 import worker from '../src/index';
+import workerConfig from '../wrangler.jsonc?raw';
 import { CHAT, delta, events, GROQ, setup, upstream } from './harness';
 import { fakeD1 } from './stubs/d1';
 
@@ -58,6 +59,44 @@ describe('the access form schema', () => {
   });
 });
 
+describe('what the answers may contain', () => {
+  it('refuses control characters and the marks that reorder text, in every field', () => {
+    const bad = [
+      'Linked\u001b[2Jin',
+      'bell\u0007',
+      'two\nlines',
+      'tab\there',
+      'evil\u202Etxt',
+      'iso\u2066late',
+      'nul\u0000',
+    ];
+    for (const text of bad) {
+      expect(
+        accessRequestSchema.safeParse({ ...ANSWERS, heardFrom: text }).success,
+        JSON.stringify(text),
+      ).toBe(false);
+      expect(
+        accessRequestSchema.safeParse({ ...ANSWERS, wantsToTest: text }).success,
+        JSON.stringify(text),
+      ).toBe(false);
+    }
+    expect(accessRequestSchema.safeParse({ ...ANSWERS, email: 'a\u001b]8;;x\u0007@b.co' }).success).toBe(
+      false,
+    );
+    expect(accessRequestSchema.safeParse({ ...ANSWERS, email: 'ad\u202Ea@example.org' }).success).toBe(false);
+  });
+
+  it('keeps other languages and symbols, in one normal form', () => {
+    const parsed = accessRequestSchema.parse({
+      email: 'ada@example.org',
+      heardFrom: 'Un collègue — via Slack 👋',
+      wantsToTest: 'e\u0301 composed',
+    });
+    expect(parsed.heardFrom).toBe('Un collègue — via Slack 👋');
+    expect(parsed.wantsToTest).toBe('\u00e9 composed');
+  });
+});
+
 describe('passes', () => {
   it('are 43 URL-safe characters, and never the same twice', () => {
     const passes = new Set(Array.from({ length: 200 }, newPass));
@@ -75,6 +114,9 @@ describe('passes', () => {
       new Request('https://x.example', authorization === undefined ? {} : { headers: { authorization } });
     expect(passFrom(request())).toBe('none');
     expect(passFrom(request(`Bearer ${pass}`))).toBe(pass);
+    // The scheme is case-insensitive, and more than one space may follow it.
+    expect(passFrom(request(`bearer ${pass}`))).toBe(pass);
+    expect(passFrom(request(`BEARER  ${pass}`))).toBe(pass);
     for (const header of [
       '',
       'Bearer',
@@ -137,6 +179,14 @@ describe('the access table', () => {
       replies: 1,
       extractions: 0,
     });
+  });
+
+  it("refuses a request still dated yesterday once the row has moved on, and keeps today's count", async () => {
+    const { store, sqlite, perDay } = await stored();
+    await store.takeReply('h1', NEXT_DAY, perDay);
+    // A request that worked out its day just before midnight arrives after one from the new day.
+    expect(await store.takeReply('h1', DAY, perDay)).toEqual({ ok: false, reason: 'used' });
+    expect(sqlite.prepare('SELECT day, replies FROM access').get()).toEqual({ day: NEXT_DAY, replies: 1 });
   });
 
   it('allows nothing when the limit is zero, on a new day too', async () => {
@@ -283,7 +333,7 @@ describe('DELETE /api/access', () => {
     expect((await call('/api/access', { method: 'DELETE' })).status).toBe(401);
     const malformed = await call('/api/access', { method: 'DELETE', headers: { authorization: 'Bearer x' } });
     expect(malformed.status).toBe(401);
-    expect(malformed.headers.get('www-authenticate')).toBe('Bearer');
+    expect(malformed.headers.get('www-authenticate')).toBe('Bearer error="invalid_token"');
   });
 });
 
@@ -368,14 +418,15 @@ describe('model requests with a pass', () => {
     const { post, pass } = await withPass();
     const extract = () => post('/api/extract', { message: 'I live in Berlin' }, { headers: bearer(pass) });
 
+    // Not a used-up day, so not 429: there is no reply waiting for its extraction.
     const alone = await extract();
-    expect(alone.status).toBe(429);
-    expect(await alone.json()).toMatchObject({ reason: 'pass' });
+    expect(alone.status).toBe(409);
+    expect(await alone.json()).toEqual({ error: 'no_reply' });
     expect(fetchMock).not.toHaveBeenCalled();
 
     await (await post('/api/chat', CHAT, { headers: bearer(pass) })).text();
     expect((await extract()).status).toBe(200);
-    expect((await extract()).status).toBe(429);
+    expect((await extract()).status).toBe(409);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -432,6 +483,69 @@ describe('model requests with a pass', () => {
       { type: 'delta', text: 'Hi' },
       { type: 'done' },
     ]);
+  });
+});
+
+describe('when the request counter fails after the pass was charged', () => {
+  async function failing(method: 'take' | 'refund') {
+    const harness = setup(GROQ);
+    const { pass } = (await (await harness.post('/api/access', ANSWERS)).json()) as { pass: string };
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.spyOn(harness.quota, method).mockRejectedValue(new Error('Durable Object reset'));
+    const left = () => harness.sqlite.prepare('SELECT replies, extractions FROM access').get();
+    return { ...harness, pass, left };
+  }
+
+  it('gives the reply back when counting it fails', async () => {
+    answering();
+    const { post, pass, left } = await failing('take');
+    expect((await post('/api/chat', CHAT, { headers: bearer(pass) })).status).toBe(500);
+    expect(left()).toEqual({ replies: 0, extractions: 0 });
+  });
+
+  it('gives the reply back when no provider answers and the counter cannot be refunded', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('down', { status: 500 })),
+    );
+    const { post, pass, left } = await failing('refund');
+    expect((await post('/api/chat', CHAT, { headers: bearer(pass) })).status).toBe(500);
+    expect(left()).toEqual({ replies: 0, extractions: 0 });
+  });
+
+  it('gives the extraction back when counting it fails', async () => {
+    answering();
+    const { post, pass, left, quota } = await failing('take');
+    vi.mocked(quota.take).mockRestore();
+    await (await post('/api/chat', CHAT, { headers: bearer(pass) })).text();
+    vi.spyOn(quota, 'take').mockRejectedValue(new Error('Durable Object reset'));
+    expect(
+      (await post('/api/extract', { message: 'I live in Berlin' }, { headers: bearer(pass) })).status,
+    ).toBe(500);
+    expect(left()).toEqual({ replies: 1, extractions: 0 });
+  });
+});
+
+describe('forms from IPv6 networks', () => {
+  it('counts a /48 as one network, so its many /64s do not each get five forms', async () => {
+    const { post } = setup();
+    for (let i = 0; i < 5; i++) {
+      expect((await post('/api/access', ANSWERS, { ip: `2001:db8:aa:${i}::1` })).status).toBe(201);
+    }
+    expect((await post('/api/access', ANSWERS, { ip: '2001:db8:aa:ff::1' })).status).toBe(429);
+    expect((await post('/api/access', ANSWERS, { ip: '2001:db8:bb::1' })).status).toBe(201);
+  });
+});
+
+describe('the configuration', () => {
+  it('binds the database with its migrations, and schedules the clean-up daily', () => {
+    const config = workerConfig.replace(/\/\/.*$/gm, '');
+    expect(config).toMatch(/"binding":\s*"DB"/);
+    expect(config).toMatch(/"database_name":\s*"privatmemo-access"/);
+    expect(config).toMatch(/"migrations_dir":\s*"migrations"/);
+    expect(config).toMatch(/"crons":\s*\[\s*"41 3 \* \* \*"\s*\]/);
+    expect(config).toMatch(/"DAILY_MESSAGES_PER_PASS":\s*"20"/);
   });
 });
 

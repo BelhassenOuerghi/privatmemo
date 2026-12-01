@@ -392,6 +392,18 @@ describe('POST /api/extract', () => {
 });
 
 describe('Quota', () => {
+  it('counts forms apart from requests, and refunds each kind under its own keys', async () => {
+    const storage = fakeStorage();
+    const quota = new Quota({ storage } as never, {} as never);
+    await quota.take('203.0.113.7', 5, 500, 'form');
+    await quota.take('203.0.113.7', 60, 3000);
+    expect(storage.map.get('forms')).toBe(1);
+    expect(storage.map.get('total')).toBe(1);
+    await quota.refund('203.0.113.7', 'form');
+    expect(storage.map.get('forms')).toBe(0);
+    expect(storage.map.get('total')).toBe(1);
+  });
+
   it('counts per visitor and stops at the limit', async () => {
     const storage = fakeStorage();
     const quota = new Quota({ storage } as never, {} as never);

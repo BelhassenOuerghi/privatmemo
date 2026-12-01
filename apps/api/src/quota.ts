@@ -92,10 +92,11 @@ export class Quota extends DurableObject<Env> {
   }
 
   /** Gives back one request that was counted but could not be served, because every provider failed. */
-  async refund(address: string): Promise<void> {
-    const key = await this.visitorKey(address);
-    const [used, all] = await this.counts(key);
-    if (used > 0) await this.ctx.storage.put({ [key]: used - 1, total: Math.max(0, all - 1) });
+  async refund(address: string, counted: Counted = 'request'): Promise<void> {
+    const key = await this.visitorKey(address, counted);
+    const totalKey = KEYS[counted].total;
+    const [used, all] = await this.counts(key, totalKey);
+    if (used > 0) await this.ctx.storage.put({ [key]: used - 1, [totalKey]: Math.max(0, all - 1) });
   }
 
   override async alarm(): Promise<void> {

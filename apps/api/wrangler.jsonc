@@ -19,8 +19,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quota"] }],
 
   // Answers to the access form, one row per pass (see src/access.ts). The database was created with
-  // `wrangler d1 create privatmemo-access --jurisdiction eu`, so its data is stored and processed in the
-  // EU only. Its tables come from migrations/, applied by the `deploy`, `dev` and `dev:ai` scripts.
+  // `wrangler d1 create privatmemo-access --jurisdiction eu`, so it runs and stores its data in the EU;
+  // the Worker that queries it runs wherever the visitor is. Its tables come from migrations/, applied
+  // by the `deploy`, `dev` and `dev:ai` scripts.
   "d1_databases": [
     {
       "binding": "DB",
@@ -30,7 +31,7 @@
     }
   ],
 
-  // Once a day: delete answers to the access form that are older than 12 months.
+  // Once a day: delete answers to the access form whose form is more than 365 days old.
   "triggers": { "crons": ["41 3 * * *"] },
 
   // Workers AI, called by the Worker itself: there is no key to create or store. Every plan includes

@@ -2,7 +2,7 @@
 
 The PrivatMemo edge API: one Cloudflare Worker that serves the built web app and a few small endpoints.
 
-It never stores a message, a memory or an account. It keeps two things: a daily request counter per network address, keyed by a salted hash, and the answers to the access form with the day's count of each pass ([Access passes](#access-passes)).
+It never stores a message, a memory or an account. It keeps daily counters of requests and of access forms per network address, keyed by a salted hash, and the answers to the access form with the latest day's count of each pass ([Access passes](#access-passes)).
 
 ## Endpoints
 
@@ -14,7 +14,7 @@ It never stores a message, a memory or an account. It keeps two things: a daily 
 | `POST /api/access`   | Stores the answers to the access form and returns a new pass                                 |
 | `DELETE /api/access` | Deletes the answers of the pass the request carries; the pass stops working                  |
 
-A pass travels in `Authorization: Bearer <pass>`. Something there that is not a pass, or a pass that is not known, is refused with `401`.
+A pass travels in `Authorization: Bearer <pass>`. On `/api/chat`, `/api/extract` and `DELETE /api/access`, something there that is not a pass, or a pass that is not known, is refused with `401`. `/api/health` answers it with `valid: false` instead, and `POST /api/access` ignores the header.
 
 `/api/chat` answers with server-sent events: a `meta` event naming the provider and model, `delta` events with text, then `done` (with token counts when the provider reports them) or `error`.
 
@@ -100,11 +100,12 @@ Each visitor gets a number of requests per UTC day, and there is a ceiling for a
 
 The access form asks for an email address, how the visitor heard of PrivatMemo, and what they want to test. It is not an account: there is no password, the address is not checked, and nobody is contacted at it. `POST /api/access` stores the answers and returns a pass, a random 43-character token that the browser keeps.
 
-- **What a pass allows:** `DAILY_MESSAGES_PER_PASS` messages per UTC day (20 in `wrangler.jsonc`). A message is one reply; the memory extraction that follows it is allowed once per reply served the same day, so a pass cannot be spent on extractions alone. When the day's messages are used, `/api/chat` and `/api/extract` answer `429` with `reason: "pass"`.
-- **Other limits still apply:** a request with a pass is also counted against its network address ([Quota](#quota)). A request refused there, or that no provider could serve, is given back to the pass.
-- **Forms:** at most 5 per network address per UTC day, and 500 for everyone together, counted by the same Durable Object as the quota under keys of their own. A refused form answers `429`. A malformed one is refused with `400` before it is counted.
-- **What is stored:** in the D1 database `privatmemo-access`, one row per pass: the three answers, the time of the form, and the day's count of replies and extractions. The pass itself is not stored, only its SHA-256 hash, so a copy of the table cannot be used to send messages. No network address is stored with it. The database was created with the EU jurisdiction, so its data is stored and processed in the EU.
-- **Deletion:** `DELETE /api/access` removes the row of the pass it is given. A scheduled job runs daily at 03:41 UTC and removes the rows whose form is more than 365 days old.
+- **What a pass allows:** `DAILY_MESSAGES_PER_PASS` messages per UTC day (20 in `wrangler.jsonc`). A message is one reply. When the day's replies are used, `/api/chat` answers `429` with `reason: "pass"`. The memory extraction that follows a reply is allowed once per reply served the same UTC day, so a pass cannot be spent on extractions alone; an extraction with no such reply waiting answers `409` with `error: "no_reply"`. That includes the extraction of a reply served just before midnight UTC, which the app then does with its rules instead.
+- **Other limits still apply:** a request with a pass is also counted against its network address ([Quota](#quota)). Whatever the pass was charged is given back when that limit refuses the request, when no provider answers, and when a later step fails, the counter included.
+- **Forms:** at most 5 per network per UTC day, and 500 for everyone together, counted by the same Durable Object as the quota under keys of their own. For forms an IPv6 network is a /48, which one customer is often given whole. A refused form answers `429`. A malformed one is refused with `400` before it is counted. The answers may not contain control characters (line breaks, terminal escape sequences) or the marks that reorder text, and are stored in Unicode normal form C.
+- **What is stored:** in the D1 database `privatmemo-access`, one row per pass: the three answers, the time of the form, and the count of replies and extractions of the last UTC day the pass was used, which also records that day. The pass itself is not stored, only its SHA-256 hash, so a copy of the table cannot be used to send messages. No network address is stored with it.
+- **Where:** the database was created in the EU jurisdiction (`wrangler d1 info privatmemo-access` shows `jurisdiction: eu`), so it runs and stores its data in the EU. The Worker that receives the form runs at the Cloudflare location nearest the visitor, which may be outside the EU, and reading the answers with `wrangler` brings them to wherever that runs.
+- **Deletion:** `DELETE /api/access` removes the row of the pass it is given. A scheduled job runs daily at 03:41 UTC and removes the rows whose form is more than 365 days old. D1 keeps a point-in-time history of the database (Time Travel), which cannot be turned off: for 7 days on the Workers Free plan and 30 on the Paid plan, the account owner could restore a deleted row.
 - **Requests without a pass** are still served, counted against the network address only. The web app does not ask for a pass yet; that is the second step of [#43](https://github.com/BelhassenOuerghi/privatmemo/issues/43).
 
 The form is a speed bump, not an identity check. The address is not verified, and the form can be filled again from another network. What bounds the spending is the per-network and total limits.

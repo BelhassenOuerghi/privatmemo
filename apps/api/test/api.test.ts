@@ -634,6 +634,11 @@ describe('small helpers', () => {
     expect(subscriberKey('2001:db8:aaaa:cccc::1')).not.toBe(first);
     expect(subscriberKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
     expect(subscriberKey('::1')).toBe('0:0:0:0::/64');
+
+    // Cut to a /48 when asked, as for access forms. An IPv4 address stays whole.
+    expect(subscriberKey('2001:db8:aaaa:bbbb::1', 3)).toBe('2001:db8:aaaa::/48');
+    expect(subscriberKey('2001:db8:aaaa:cccc::1', 3)).toBe('2001:db8:aaaa::/48');
+    expect(subscriberKey('203.0.113.7', 3)).toBe('203.0.113.7');
   });
 
   it('computes the quota day and its reset time in UTC', () => {

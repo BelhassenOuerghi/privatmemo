@@ -31,6 +31,6 @@ export interface Env {
   DAILY_LIMIT_PER_VISITOR?: string;
   DAILY_LIMIT_TOTAL?: string;
 
-  /** Messages one access pass allows per UTC day. A whole number; zero means "allow nothing". */
+  /** Messages one access pass allows per UTC day. A whole number; zero stops new replies. */
   DAILY_MESSAGES_PER_PASS?: string;
 }

@@ -7,7 +7,8 @@
  * reply and the memory extraction that follows it.
  *
  * Only a SHA-256 hash of the pass is stored, next to the answers, so a copy of the table cannot be used
- * to send messages. Rows are deleted RETENTION_DAYS after the form, or when the visitor deletes them.
+ * to send messages. Rows are deleted by the first daily run after RETENTION_DAYS, or when the visitor
+ * deletes them.
  */
 import { z } from 'zod';
 import { utcDay } from './http';
@@ -24,10 +25,18 @@ const DAY_MS = 86_400_000;
 // It is not verified, so a stricter pattern would only turn away unusual real addresses.
 const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/;
 
+// Control characters (line breaks, terminal escape sequences) and the marks that reorder text have no
+// place in a one-line answer. Stored, they would reach whoever reads the answers: raw in a terminal, or
+// rearranged on a page.
+const CONTROL = /[\p{Cc}\u200E\u200F\u202A-\u202E\u2066-\u2069]/u;
+const noControl = (text: string) => !CONTROL.test(text);
+
+const answer = z.string().normalize('NFC').trim().min(2).max(200).refine(noControl);
+
 export const accessRequestSchema = z.object({
-  email: z.string().trim().toLowerCase().max(254).regex(EMAIL),
-  heardFrom: z.string().trim().min(2).max(200),
-  wantsToTest: z.string().trim().min(2).max(200),
+  email: z.string().normalize('NFC').trim().toLowerCase().max(254).regex(EMAIL).refine(noControl),
+  heardFrom: answer,
+  wantsToTest: answer,
 });
 
 export type AccessAnswers = z.infer<typeof accessRequestSchema>;
@@ -56,7 +65,8 @@ export async function passHash(pass: string): Promise<string> {
 export function passFrom(request: Request): string | 'none' | 'malformed' {
   const header = request.headers.get('authorization');
   if (header === null) return 'none';
-  const match = header.match(/^Bearer ([^\s]+)$/);
+  // The scheme is case-insensitive (RFC 7235).
+  const match = header.match(/^Bearer\s+(\S+)$/i);
   return match?.[1] && PASS.test(match[1]) ? match[1] : 'malformed';
 }
 
@@ -86,6 +96,8 @@ export function accessStore(db: D1Database) {
     /**
      * Counts one reply if the pass has one left on `day`. The counts of an earlier day are dropped first.
      * All the assignments read the row as it was before the update, so `day` changes last in effect.
+     * A request still carrying yesterday's date after the row has moved on to today is refused: it must
+     * not move the row back a day and reset today's count. ISO days compare correctly as text.
      */
     async takeReply(hash: string, day: string, perDay: number): Promise<Taken> {
       const row = await db
@@ -94,7 +106,7 @@ export function accessStore(db: D1Database) {
              replies = CASE WHEN day = ?2 THEN replies + 1 ELSE 1 END,
              extractions = CASE WHEN day = ?2 THEN extractions ELSE 0 END,
              day = ?2
-           WHERE pass_hash = ?1 AND ?3 > 0 AND (day <> ?2 OR replies < ?3)
+           WHERE pass_hash = ?1 AND ?3 > 0 AND day <= ?2 AND (day < ?2 OR replies < ?3)
            RETURNING replies`,
         )
         .bind(hash, day, perDay)

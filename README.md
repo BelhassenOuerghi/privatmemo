@@ -120,7 +120,7 @@ PrivatMemo does not claim that nothing leaves your device: in the standard mode 
 
 ## Run it locally
 
-Requires Node 22.12 or later (CI uses 24) and pnpm.
+Requires Node 22.13 or later (CI uses 24) and pnpm.
 
 ```bash
 pnpm install

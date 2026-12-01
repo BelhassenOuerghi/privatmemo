@@ -45,7 +45,10 @@ export { Quota } from './quota';
 const DEFAULT_PER_VISITOR = 60;
 const DEFAULT_TOTAL = 3000;
 
-/** Access forms per network address per UTC day, and for everyone together, so a script cannot fill the table. */
+/**
+ * Access forms per network per UTC day, and for everyone together, so a script cannot fill the table.
+ * For forms an IPv6 network is a /48, which one customer is often given whole, not a /64.
+ */
 const FORMS_PER_NETWORK = 5;
 const FORMS_TOTAL = 500;
 
@@ -61,13 +64,15 @@ function limits(env: Env) {
 function counter(request: Request, env: Env) {
   const stub = env.QUOTA.get(env.QUOTA.idFromName(`day:${utcDay()}`));
   // The address is handed to the counter object, which hashes it with a salt of its own. It is not stored or logged.
-  const address = subscriberKey(request.headers.get('cf-connecting-ip'));
+  const ip = request.headers.get('cf-connecting-ip');
+  const address = subscriberKey(ip);
+  const network = subscriberKey(ip, 3);
   const { perVisitor, total } = limits(env);
   return {
     take: (): Promise<QuotaResult> => stub.take(address, perVisitor, total),
     peek: (): Promise<QuotaResult> => stub.peek(address, perVisitor, total),
     refund: (): Promise<void> => stub.refund(address),
-    takeForm: (): Promise<QuotaResult> => stub.take(address, FORMS_PER_NETWORK, FORMS_TOTAL, 'form'),
+    takeForm: (): Promise<QuotaResult> => stub.take(network, FORMS_PER_NETWORK, FORMS_TOTAL, 'form'),
   };
 }
 
@@ -77,7 +82,14 @@ function quotaRefused(result: QuotaResult): Response {
 
 /** The request carries something that is not a pass, or a pass that is not (or no longer) known. */
 function passRefused(): Response {
-  return json({ error: 'pass' }, 401, { 'www-authenticate': 'Bearer' });
+  return json({ error: 'pass' }, 401, { 'www-authenticate': 'Bearer error="invalid_token"' });
+}
+
+/** Gives back what a pass was charged, logging instead of failing if that is not possible. */
+async function settle(giveBack: () => Promise<void>): Promise<void> {
+  await giveBack().catch((error: unknown) =>
+    console.error('pass refund failed', error instanceof Error ? error.message : 'unknown'),
+  );
 }
 
 /** The pass has no message left today. */
@@ -136,6 +148,7 @@ async function chat(request: Request, env: Env): Promise<Response> {
   const parsed = chatRequestSchema.safeParse(body.value);
   if (!parsed.success) return json({ error: 'bad_request' }, 400);
 
+  const conversation = parsed.data.messages;
   const providers = configuredProviders(env);
   if (providers.length === 0) return json({ error: 'no_model' }, 503);
 
@@ -154,64 +167,67 @@ async function chat(request: Request, env: Env): Promise<Response> {
   const giveBack = async () => {
     if (pass.kind === 'pass') await store.refundReply(pass.hash, day);
   };
+  // Until a reply is on its way, whatever happens (a limit, no provider, a failure of the counter
+  // itself) gives the pass its message back.
+  let served = false;
+  try {
+    const quota = counter(request, env);
+    const allowance = await quota.take();
+    if (!allowance.allowed) return quotaRefused(allowance);
 
-  const quota = counter(request, env);
-  const allowance = await quota.take();
-  if (!allowance.allowed) {
-    await giveBack();
-    return quotaRefused(allowance);
-  }
+    const { stream, failures } = await openChatStream(providers, conversation, {
+      maxTokens: 400,
+      temperature: 0.7,
+    });
+    logFailures('chat', failures);
+    if (!stream) {
+      // Nothing was served, so the request does not count against the visitor.
+      await quota.refund();
+      return json(
+        {
+          error: 'providers_unavailable',
+          tried: failures.map((f) => ({ provider: f.provider, status: f.status })),
+        },
+        503,
+      );
+    }
+    served = true;
 
-  const { stream, failures } = await openChatStream(providers, parsed.data.messages, {
-    maxTokens: 400,
-    temperature: 0.7,
-  });
-  logFailures('chat', failures);
-  if (!stream) {
-    // Nothing was served, so the request does not count against the visitor.
-    await quota.refund();
-    await giveBack();
-    return json(
-      {
-        error: 'providers_unavailable',
-        tried: failures.map((f) => ({ provider: f.provider, status: f.status })),
+    const encoder = new TextEncoder();
+    const events = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: Parameters<typeof encodeEvent>[0]) =>
+          controller.enqueue(encoder.encode(encodeEvent(event)));
+        send({
+          type: 'meta',
+          provider: stream.provider.name,
+          providerLabel: stream.provider.label,
+          model: stream.model,
+        });
+        try {
+          for await (const text of stream.deltas) send({ type: 'delta', text });
+          const usage = stream.usage();
+          send(usage ? { type: 'done', usage } : { type: 'done' });
+        } catch (error) {
+          if (error && typeof error === 'object' && 'provider' in error)
+            logFailures('chat', [error as ProviderError]);
+          send({ type: 'error', message: 'The model stopped answering before it finished.' });
+        } finally {
+          controller.close();
+        }
       },
-      503,
-    );
+    });
+
+    return new Response(events, {
+      headers: {
+        ...STREAM_HEADERS,
+        'x-quota-remaining': String(allowance.remaining),
+        ...(passRemaining !== undefined && { 'x-pass-remaining': String(passRemaining) }),
+      },
+    });
+  } finally {
+    if (!served) await settle(giveBack);
   }
-
-  const encoder = new TextEncoder();
-  const events = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      const send = (event: Parameters<typeof encodeEvent>[0]) =>
-        controller.enqueue(encoder.encode(encodeEvent(event)));
-      send({
-        type: 'meta',
-        provider: stream.provider.name,
-        providerLabel: stream.provider.label,
-        model: stream.model,
-      });
-      try {
-        for await (const text of stream.deltas) send({ type: 'delta', text });
-        const usage = stream.usage();
-        send(usage ? { type: 'done', usage } : { type: 'done' });
-      } catch (error) {
-        if (error && typeof error === 'object' && 'provider' in error)
-          logFailures('chat', [error as ProviderError]);
-        send({ type: 'error', message: 'The model stopped answering before it finished.' });
-      } finally {
-        controller.close();
-      }
-    },
-  });
-
-  return new Response(events, {
-    headers: {
-      ...STREAM_HEADERS,
-      'x-quota-remaining': String(allowance.remaining),
-      ...(passRemaining !== undefined && { 'x-pass-remaining': String(passRemaining) }),
-    },
-  });
 }
 
 async function extract(request: Request, env: Env): Promise<Response> {
@@ -220,6 +236,7 @@ async function extract(request: Request, env: Env): Promise<Response> {
   const parsed = extractRequestSchema.safeParse(body.value);
   if (!parsed.success) return json({ error: 'bad_request' }, 400);
 
+  const { message, known } = parsed.data;
   const providers = configuredProviders(env);
   if (providers.length === 0) return json({ error: 'no_model' }, 503);
 
@@ -230,33 +247,34 @@ async function extract(request: Request, env: Env): Promise<Response> {
   if (pass.kind === 'pass') {
     const taken = await store.takeExtraction(pass.hash, day);
     if (taken === 'unknown') return passRefused();
-    if (taken === 'none') return passUsed();
+    // Not a used-up day: there is no reply served today that is still waiting for its extraction.
+    if (taken === 'none') return json({ error: 'no_reply' }, 409);
   }
   const giveBack = async () => {
     if (pass.kind === 'pass') await store.refundExtraction(pass.hash, day);
   };
+  let served = false;
+  try {
+    const quota = counter(request, env);
+    const allowance = await quota.take();
+    if (!allowance.allowed) return quotaRefused(allowance);
 
-  const quota = counter(request, env);
-  const allowance = await quota.take();
-  if (!allowance.allowed) {
-    await giveBack();
-    return quotaRefused(allowance);
+    const messages = buildExtractionMessages(message, known);
+    const { result, failures } = await completeOnce(providers, messages, { maxTokens: 300, temperature: 0 });
+    logFailures('extract', failures);
+    if (!result) {
+      await quota.refund();
+      return json({ error: 'providers_unavailable' }, 503);
+    }
+    served = true;
+
+    const memories = parseExtraction(result.text, new Set(known.map((memory) => memory.id)));
+    return json({ memories, provider: result.provider.name }, 200, {
+      'x-quota-remaining': String(allowance.remaining),
+    });
+  } finally {
+    if (!served) await settle(giveBack);
   }
-
-  const { message, known } = parsed.data;
-  const messages = buildExtractionMessages(message, known);
-  const { result, failures } = await completeOnce(providers, messages, { maxTokens: 300, temperature: 0 });
-  logFailures('extract', failures);
-  if (!result) {
-    await quota.refund();
-    await giveBack();
-    return json({ error: 'providers_unavailable' }, 503);
-  }
-
-  const memories = parseExtraction(result.text, new Set(known.map((memory) => memory.id)));
-  return json({ memories, provider: result.provider.name }, 200, {
-    'x-quota-remaining': String(allowance.remaining),
-  });
 }
 
 /** The access form: stores the answers and hands out a new pass. */
