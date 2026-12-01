@@ -583,7 +583,7 @@ describe('a reply scripted for want of a pass', () => {
       ),
     };
     const html = render('/app', noPassReply);
-    expect(html).toContain('Nothing was sent: this browser had no free credits from the access form yet');
+    expect(html).toContain('Nothing was sent: this browser held no pass from the access form');
     expect(html).not.toContain('no model answered');
   });
 });

@@ -451,24 +451,25 @@ describe('two tabs of the same browser', () => {
 });
 
 describe('the access form', () => {
-  it('erases this browser first, without waiting for the server, then asks it to delete the answers', async () => {
+  it('stops using the pass and erases this browser without waiting for the server', async () => {
     // A server that never answers: the erase must not wait on it.
     const deleteAccess = vi.fn(() => new Promise<never>(() => {}));
     const { app, store } = await setup(async () => reply, { deleteAccess });
-    const order: string[] = [];
-    const clear = store.clear.bind(store);
-    store.clear = async () => {
-      order.push('clear');
-      await clear();
-    };
-    deleteAccess.mockImplementation(() => {
-      order.push('delete');
-      return new Promise<never>(() => {});
-    });
-    await app.eraseEverything();
-    expect(order).toEqual(['clear', 'delete']);
+    expect(await app.eraseEverything()).toBe(true);
+    expect(deleteAccess).toHaveBeenCalledOnce();
     expect((await store.load()).profile).toBeNull();
     expect((await store.load()).memories).toEqual([]);
+  });
+
+  it('still stops using the pass when erasing this browser fails, and says it failed', async () => {
+    const deleteAccess = vi.fn(async () => 'later' as const);
+    const { app, store } = await setup(async () => reply, { deleteAccess });
+    store.clear = async () => {
+      throw new Error('storage refused');
+    };
+    expect(await app.eraseEverything()).toBe(false);
+    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect((await store.load()).profile).not.toBeNull();
   });
 
   it('sends the form and deletes the answers through the API', async () => {

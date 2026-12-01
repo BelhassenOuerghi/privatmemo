@@ -14,11 +14,73 @@ export interface PassStore {
 export const PASS_KEY = 'privatmemo.pass';
 
 /**
+ * Changed by every deletion of the answers, in any tab. A form whose answer arrives after it changed
+ * was overtaken by an erase or a deletion, and its pass is deleted instead of used.
+ */
+export const RESET_KEY = 'privatmemo.access-reset';
+
+/**
  * Passes whose answers are still to be deleted on the server, because it could not be reached when the
  * visitor asked. They are never sent with a request to a model, only with the deletion, which is tried
- * again each time the app opens.
+ * again each time the app opens. Each is kept under a key of its own, so that two tabs adding and
+ * removing passes never overwrite each other.
  */
-export const DELETING_KEY = 'privatmemo.passes-to-delete';
+export interface DeletionQueue {
+  list(): string[];
+  add(pass: string): void;
+  remove(pass: string): void;
+}
+
+export const DELETING_PREFIX = 'privatmemo.delete.';
+
+export function memoryDeletions(initial: readonly string[] = []): DeletionQueue {
+  const passes = new Set(initial);
+  return {
+    list: () => [...passes],
+    add: (pass) => void passes.add(pass),
+    remove: (pass) => void passes.delete(pass),
+  };
+}
+
+export function browserDeletions(storage: () => Storage = () => window.localStorage): DeletionQueue {
+  let store: Storage;
+  try {
+    store = storage();
+    store.getItem(DELETING_PREFIX);
+  } catch {
+    return memoryDeletions();
+  }
+  const fallback = memoryDeletions();
+  return {
+    list() {
+      try {
+        const passes: string[] = [];
+        for (let index = 0; index < store.length; index++) {
+          const key = store.key(index);
+          if (key?.startsWith(DELETING_PREFIX)) passes.push(key.slice(DELETING_PREFIX.length));
+        }
+        return [...new Set([...passes, ...fallback.list()])];
+      } catch {
+        return fallback.list();
+      }
+    },
+    add(pass) {
+      try {
+        store.setItem(`${DELETING_PREFIX}${pass}`, '1');
+      } catch {
+        fallback.add(pass);
+      }
+    },
+    remove(pass) {
+      fallback.remove(pass);
+      try {
+        store.removeItem(`${DELETING_PREFIX}${pass}`);
+      } catch {
+        // Not stored, so nothing to remove.
+      }
+    },
+  };
+}
 
 /** A value kept in memory only. Used in tests, and when the browser refuses to store anything. */
 export function memoryPass(initial: string | null = null): PassStore {

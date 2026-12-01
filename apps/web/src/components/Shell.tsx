@@ -93,7 +93,9 @@ export function Shell({
         'This deletes your profile, conversations and memories from this browser, and your answers to the access form from the server. It cannot be undone.',
       )
     ) {
-      void eraseEverything().then(() => navigate('/'));
+      void eraseEverything().then((erased) => {
+        if (erased) navigate('/');
+      });
     }
   };
 

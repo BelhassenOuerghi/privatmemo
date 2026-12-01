@@ -150,8 +150,9 @@ export function Usage() {
             <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
               Stored in this project's database, in the EU: your email address, how you heard of PrivatMemo,
               what you wanted to test, when you sent the form, and the last day this browser used its pass,
-              with how many model messages it used that day. Nobody will email you. They are deleted a year
-              after the form, or now (Cloudflare keeps a restore history of the database for 7 days):
+              with how many replies and memory extractions it was served that day. Nobody will email you. They
+              are deleted a year after the form, or now (Cloudflare keeps a restore history of the database
+              for 7 days):
             </p>
             <button
               type="button"
@@ -165,7 +166,7 @@ export function Usage() {
           </>
         ) : (
           <p className="muted" style={{ marginTop: 4, fontSize: 13 }}>
-            {deleted ? DELETE_RESULT[deleted] : NO_PASS_HERE}
+            {deleting ? 'Deleting your answers…' : deleted ? DELETE_RESULT[deleted] : NO_PASS_HERE}
           </p>
         )}
       </div>

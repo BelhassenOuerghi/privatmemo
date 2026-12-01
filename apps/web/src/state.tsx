@@ -83,7 +83,8 @@ export interface AppContextValue {
   exportData(): ExportFile | null;
   importData(file: ExportFile): Promise<void>;
   setTourStep(step: number): Promise<void>;
-  eraseEverything(): Promise<void>;
+  /** Resolves to false when this browser's storage could not be erased. */
+  eraseEverything(): Promise<boolean>;
   dismissNotice(): void;
 }
 
@@ -106,6 +107,7 @@ const NOTICES = {
   no_pass:
     "The server no longer knows this browser's access pass, so this reply is scripted. Fill the form again for replies from a model.",
   offline: 'The model service could not be reached, so this reply is scripted. Your memory still works.',
+  eraseFailed: 'This browser could not be erased. What it still holds is shown below; please try again.',
   failed:
     'Something went wrong while this browser was saving. What was saved is shown below; please send your message again.',
 } as const;
@@ -117,7 +119,10 @@ const NOTICES = {
  * place (`hasPassNow`): the next message uses that.
  */
 export function noticeFor(
-  unavailable: { reason: Exclude<keyof typeof NOTICES, 'failed'> | 'no_model'; posted: boolean },
+  unavailable: {
+    reason: Exclude<keyof typeof NOTICES, 'failed' | 'eraseFailed'> | 'no_model';
+    posted: boolean;
+  },
   hasPassNow = false,
 ): string | null {
   if (unavailable.reason === 'no_model') return null;
@@ -175,9 +180,13 @@ export function AppProvider({
     );
   }, [store]);
 
+  // Status checks can overlap (on load, when the pass changes, after a reply). Only the answer to the
+  // latest one is shown, whichever order they come back in.
+  const healthAsked = useRef(0);
   const refreshHealth = useCallback(() => {
+    const asked = ++healthAsked.current;
     void api.health().then((status) => {
-      if (mounted.current) setHealth(status);
+      if (mounted.current && asked === healthAsked.current) setHealth(status);
     });
   }, [api]);
 
@@ -452,19 +461,25 @@ export function AppProvider({
 
   const [erasing, setErasing] = useState(false);
   const eraseEverything = useCallback(async () => {
-    if (busyRef.current || !(await mayWrite())) return;
+    if (busyRef.current || !(await mayWrite())) return false;
     busyRef.current = true;
     setErasing(true);
     try {
-      // This browser first, at once: nothing here waits on the network.
+      // The answers to the access form, the one thing about this visitor kept anywhere else. The pass
+      // stops being used at once, before anything is sent, even if erasing below fails. The deletion is
+      // not waited for: if the server cannot be reached, it is tried again the next time the app opens.
+      void api.deleteAccess();
       await store.clear();
       setLastForgotten(null);
       setNotice(null);
       setData({ profile: null, companions: [], messages: [], memories: [] });
-      // Then the answers to the access form, the one thing about this visitor kept anywhere else. The
-      // pass stops being used at once, before anything is sent. The deletion itself is not waited for:
-      // if the server cannot be reached, it is tried again the next time the app opens.
-      void api.deleteAccess();
+      return true;
+    } catch {
+      // Show what the browser still holds, and say so.
+      const saved = await store.load().catch(() => null);
+      if (saved) setData(saved);
+      setNotice(NOTICES.eraseFailed);
+      return false;
     } finally {
       busyRef.current = false;
       setErasing(false);

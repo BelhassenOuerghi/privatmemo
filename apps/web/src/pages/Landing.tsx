@@ -224,7 +224,10 @@ export function Landing({ onStart }: { onStart: () => void }) {
                 <dt>Your memory</dt>
                 <dd>Stays on this device</dd>
                 <dt>To write a reply</dt>
-                <dd>Your message and the few memories it needs go to an AI provider</dd>
+                <dd>
+                  Once this browser has free credits from the access form, your message and the few memories
+                  it needs go to an AI provider
+                </dd>
                 <dt>What we keep</dt>
                 <dd>
                   Nothing you write to a companion. Your answers to the access form, for a year. A daily

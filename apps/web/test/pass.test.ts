@@ -1,5 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
-import { browserPass, DELETING_KEY, memoryPass, PASS_KEY } from '../src/lib/pass';
+import {
+  browserDeletions,
+  browserPass,
+  DELETING_PREFIX,
+  memoryDeletions,
+  memoryPass,
+  PASS_KEY,
+} from '../src/lib/pass';
 
 /** The part of `localStorage` the pass uses, backed by a Map, with a switch to make it fail. */
 function fakeStorage() {
@@ -78,11 +85,60 @@ describe('browserPass when the browser blocks storage', () => {
     expect(pass.get()).toBe('abc');
   });
 
-  it('keeps passes to delete under a key of their own', () => {
-    const { map, storage } = fakeStorage();
-    browserPass(DELETING_KEY, () => storage, new EventTarget()).set('a b');
-    expect(map.get(DELETING_KEY)).toBe('a b');
-    expect(map.has(PASS_KEY)).toBe(false);
+  it('falls back to memory for the passes to delete, too', () => {
+    const queue = browserDeletions(() => {
+      throw new DOMException('Access is denied for this document.', 'SecurityError');
+    });
+    queue.add('abc');
+    expect(queue.list()).toEqual(['abc']);
+  });
+});
+
+describe('browserDeletions', () => {
+  /** A Storage with the key() and length that listing needs, backed by a Map. */
+  function listable(map = new Map<string, string>()) {
+    return {
+      map,
+      storage: {
+        get length() {
+          return map.size;
+        },
+        key: (index: number) => [...map.keys()][index] ?? null,
+        getItem: (key: string) => map.get(key) ?? null,
+        setItem: (key: string, value: string) => void map.set(key, value),
+        removeItem: (key: string) => void map.delete(key),
+      } as unknown as Storage,
+    };
+  }
+
+  it('keeps each pass under a key of its own, so tabs adding and removing never overwrite each other', () => {
+    const { map, storage } = listable(new Map([['privatmemo.pass', 'kept']]));
+    const tabA = browserDeletions(() => storage);
+    const tabB = browserDeletions(() => storage);
+    tabA.add('p1');
+    tabB.add('p2');
+    tabA.remove('p1');
+    expect(tabB.list()).toEqual(['p2']);
+    expect([...map.keys()].sort()).toEqual([`${DELETING_PREFIX}p2`, 'privatmemo.pass']);
+  });
+
+  it('keeps a pass in memory when storing it fails', () => {
+    const { storage } = listable();
+    (storage as { setItem: unknown }).setItem = () => {
+      throw new Error('full');
+    };
+    const queue = browserDeletions(() => storage);
+    queue.add('p1');
+    expect(queue.list()).toEqual(['p1']);
+    queue.remove('p1');
+    expect(queue.list()).toEqual([]);
+  });
+
+  it('has a memory version for tests', () => {
+    const queue = memoryDeletions(['a']);
+    queue.add('b');
+    queue.remove('a');
+    expect(queue.list()).toEqual(['b']);
   });
 });
 

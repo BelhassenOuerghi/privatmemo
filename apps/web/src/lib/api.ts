@@ -6,7 +6,7 @@ import {
   sseData,
   type TokenUsage,
 } from '@privatmemo/core';
-import { memoryPass, type PassStore } from './pass';
+import { type DeletionQueue, memoryDeletions, memoryPass, type PassStore } from './pass';
 
 export type ChatOutcome =
   | {
@@ -111,8 +111,10 @@ export interface ApiClientOptions {
   extractTimeoutMs?: number;
   /** Where the access pass is kept. Without one, nothing is ever sent to a model. */
   pass?: PassStore;
-  /** Where passes still to be deleted on the server are kept, separated by spaces. */
-  deleting?: PassStore;
+  /** Passes still to be deleted on the server. */
+  deleting?: DeletionQueue;
+  /** A marker every deletion changes, shared by the tabs. See `RESET_KEY`. */
+  resets?: PassStore;
   /** Give up on sending the access form, or a deletion, after this long. */
   accessTimeoutMs?: number;
 }
@@ -150,9 +152,16 @@ export function createApiClient(
     connectTimeoutMs = 120_000,
     extractTimeoutMs = 75_000,
     pass: passes = memoryPass(),
-    deleting = memoryPass(),
+    deleting = memoryDeletions(),
+    resets = memoryPass(),
     accessTimeoutMs = 20_000,
   } = options;
+
+  /** The pass this browser holds, if what is stored is one. */
+  const current = (): string | null => {
+    const pass = passes.get();
+    return pass && PASS.test(pass) ? pass : null;
+  };
 
   /** A fetch that is given up after `ms`. */
   const timed = async (url: string, init: RequestInit, ms: number): Promise<Response> => {
@@ -165,12 +174,12 @@ export function createApiClient(
     }
   };
 
-  const toDelete = () => (deleting.get() ?? '').split(' ').filter((pass) => PASS.test(pass));
-  const keepDeleting = (pass: string, keep: boolean) => {
-    const rest = toDelete().filter((other) => other !== pass);
-    const next = keep ? [...rest, pass] : rest;
-    if (next.length > 0) deleting.set(next.join(' '));
-    else deleting.clear();
+  /** Deletes a pass's answers now if the server can be reached, and otherwise the next time the app opens. */
+  const deleteSoon = async (pass: string): Promise<'deleted' | 'none' | 'unreachable'> => {
+    deleting.add(pass);
+    const result = await sendDeletion(pass);
+    if (result !== 'unreachable') deleting.remove(pass);
+    return result;
   };
 
   /** Asks the server to delete one pass's answers. `unreachable` when it could not be asked. */
@@ -197,7 +206,7 @@ export function createApiClient(
   return {
     async chat(messages, onDelta, signal) {
       if (signal?.aborted) return { kind: 'unavailable', reason: 'offline', posted: false };
-      const pass = passes.get();
+      const pass = current();
       // Without a pass nothing goes to the server: the reply is scripted on this device.
       if (!pass) return { kind: 'unavailable', reason: 'no_pass', posted: false };
       const controller = new AbortController();
@@ -283,7 +292,7 @@ export function createApiClient(
 
     async extract(message, known, signal) {
       if (signal?.aborted) return null;
-      const pass = passes.get();
+      const pass = current();
       if (!pass) return null;
       const controller = new AbortController();
       signal?.addEventListener('abort', () => controller.abort(), { once: true });
@@ -311,9 +320,13 @@ export function createApiClient(
     },
 
     async health() {
-      const pass = passes.get();
+      const pass = current();
       try {
-        const response = await fetchImpl(`${base}/api/health`, pass ? { headers: bearer(pass) } : undefined);
+        const response = await timed(
+          `${base}/api/health`,
+          pass ? { headers: bearer(pass) } : {},
+          accessTimeoutMs,
+        );
         if (!response.ok) return null;
         const health = (await response.json()) as Health;
         // The server no longer knows the pass (its answers were deleted): the access form is shown again.
@@ -325,6 +338,8 @@ export function createApiClient(
     },
 
     async requestAccess(answers) {
+      const resetBefore = resets.get();
+      const heldBefore = current();
       try {
         const response = await timed(
           `${base}/api/access`,
@@ -336,7 +351,19 @@ export function createApiClient(
         if (!response.ok) return { ok: false, reason: 'failed' };
         const body = (await response.json()) as { pass?: unknown; messagesPerDay?: unknown };
         if (typeof body.pass !== 'string' || !PASS.test(body.pass)) return { ok: false, reason: 'failed' };
-        passes.set(body.pass);
+        // The visitor erased, or deleted their answers, while the form was on its way (in this tab or
+        // another): the new pass belongs to answers they no longer want kept, so it is deleted, not used.
+        if (resets.get() !== resetBefore) {
+          void deleteSoon(body.pass);
+          return { ok: false, reason: 'failed' };
+        }
+        // Another tab got a pass meanwhile: that one stays, and this second row is deleted.
+        const held = current();
+        if (held && held !== heldBefore) {
+          void deleteSoon(body.pass);
+        } else {
+          passes.set(body.pass);
+        }
         return {
           ok: true,
           messagesPerDay: typeof body.messagesPerDay === 'number' ? body.messagesPerDay : 0,
@@ -347,25 +374,31 @@ export function createApiClient(
     },
 
     async deleteAccess() {
-      const pass = passes.get();
-      if (!pass) return 'none';
+      // Marks the deletion for any form still on its way, here or in another tab.
+      resets.set(`${Date.now()}-${Math.random()}`);
+      const pass = current();
+      if (!pass) {
+        if (passes.get() !== null) passes.clear();
+        return 'none';
+      }
       // From here on this browser does not use the pass for anything but its deletion. It is put aside
       // before the pass is cleared, so that a page closed in between still deletes it next time.
-      keepDeleting(pass, true);
+      deleting.add(pass);
       forget(pass);
       const result = await sendDeletion(pass);
       if (result === 'unreachable') return 'later';
-      keepDeleting(pass, false);
+      deleting.remove(pass);
       return result;
     },
 
     async finishDeletions() {
-      for (const pass of toDelete()) {
-        if ((await sendDeletion(pass)) !== 'unreachable') keepDeleting(pass, false);
+      for (const pass of deleting.list()) {
+        if (!PASS.test(pass)) deleting.remove(pass);
+        else if ((await sendDeletion(pass)) !== 'unreachable') deleting.remove(pass);
       }
     },
 
-    hasPass: () => passes.get() !== null,
+    hasPass: () => current() !== null,
     onPassChange: (listener) => passes.subscribe(listener),
   };
 }

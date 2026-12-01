@@ -6,8 +6,11 @@ import { defineConfig, devices } from '@playwright/test';
 const PORT = 8799;
 
 // A fresh local database and counters for every run, apart from the ones `pnpm dev` uses, so test
-// forms neither pile up there nor reach the day's limit on forms after many runs.
-const STATE = mkdtempSync(join(tmpdir(), 'privatmemo-e2e-'));
+// forms neither pile up there nor reach the day's limit on forms after many runs. The folder is made
+// once: workers load this file again, and find it in the environment they inherit. `teardown.ts`
+// removes it after the run.
+process.env.PRIVATMEMO_E2E_STATE ??= mkdtempSync(join(tmpdir(), 'privatmemo-e2e-'));
+const STATE = process.env.PRIVATMEMO_E2E_STATE;
 
 /**
  * Browser tests against the app as it is deployed: the built web app, served by the Worker
@@ -29,6 +32,7 @@ const STATE = mkdtempSync(join(tmpdir(), 'privatmemo-e2e-'));
  */
 export default defineConfig({
   testDir: './tests',
+  globalTeardown: './teardown.ts',
   // The app keeps its data in the browser and every test gets a fresh profile, so tests cannot affect each other.
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
@@ -46,6 +50,8 @@ export default defineConfig({
       `pnpm --filter @privatmemo/api exec wrangler dev --local --persist-to ${STATE} --var GROQ_MODEL: --var WORKERS_AI_MODEL: --var OPENROUTER_MODEL: --var DAILY_FORMS_PER_NETWORK:100000 --port ${PORT}`,
     ].join(' && '),
     url: `http://localhost:${PORT}/api/health`,
+    // Outside CI a server already on this port is used as it is: without the fresh folder or the
+    // raised limit on forms. Stop it first for a run like CI's.
     reuseExistingServer: !process.env.CI,
     timeout: 90_000,
   },

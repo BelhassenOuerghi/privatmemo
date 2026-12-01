@@ -1,7 +1,7 @@
 import { type ChatEvent, encodeEvent } from '@privatmemo/core';
 import { describe, expect, it, vi } from 'vitest';
 import { type ApiClientOptions, createApiClient } from '../src/lib/api';
-import { memoryPass } from '../src/lib/pass';
+import { memoryDeletions, memoryPass } from '../src/lib/pass';
 
 const A_PASS = 'p'.repeat(43);
 
@@ -288,9 +288,11 @@ describe('the access pass', () => {
     await createApiClient(health(false), { pass }).health();
     expect(pass.get()).toBeNull();
 
-    const fetchMock = vi.fn(async () => new Response('{}'));
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response('{}'));
     await createApiClient(fetchMock, { pass }).health();
-    expect(fetchMock).toHaveBeenCalledWith('/api/health', undefined);
+    // Without a pass, the status check carries none.
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
   });
 
   it('keeps the pass the form returns', async () => {
@@ -353,49 +355,60 @@ describe('the access pass', () => {
   it('stops using the pass at once when its answers are deleted, whatever the server says', async () => {
     const run = async (status: number | 'throws') => {
       const pass = memoryPass(A_PASS);
-      const deleting = memoryPass();
+      const deleting = memoryDeletions();
       const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => {
         if (status === 'throws') throw new TypeError('network');
         return new Response(null, { status });
       });
       const result = await createApiClient(fetchMock, { pass, deleting }).deleteAccess();
-      return { result, kept: pass.get(), toDelete: deleting.get(), init: fetchMock.mock.calls[0]?.[1] };
+      return { result, kept: pass.get(), toDelete: deleting.list(), init: fetchMock.mock.calls[0]?.[1] };
     };
     const deleted = await run(204);
-    expect(deleted).toMatchObject({ result: 'deleted', kept: null, toDelete: null });
+    expect(deleted).toMatchObject({ result: 'deleted', kept: null, toDelete: [] });
     expect(deleted.init?.method).toBe('DELETE');
     expect(new Headers(deleted.init?.headers).get('authorization')).toBe(`Bearer ${A_PASS}`);
-    expect(await run(404)).toMatchObject({ result: 'none', kept: null, toDelete: null });
-    expect(await run(401)).toMatchObject({ result: 'none', kept: null, toDelete: null });
+    expect(await run(404)).toMatchObject({ result: 'none', kept: null, toDelete: [] });
+    expect(await run(401)).toMatchObject({ result: 'none', kept: null, toDelete: [] });
     // The server could not be asked: the pass is put aside for a later attempt, and not used again.
-    expect(await run(500)).toMatchObject({ result: 'later', kept: null, toDelete: A_PASS });
-    expect(await run('throws')).toMatchObject({ result: 'later', kept: null, toDelete: A_PASS });
+    expect(await run(500)).toMatchObject({ result: 'later', kept: null, toDelete: [A_PASS] });
+    expect(await run('throws')).toMatchObject({ result: 'later', kept: null, toDelete: [A_PASS] });
 
     const fetchMock = vi.fn();
     expect(await createApiClient(fetchMock, { pass: memoryPass() }).deleteAccess()).toBe('none');
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('treats something stored that is not a pass as no pass, and clears it on deletion', async () => {
+    const pass = memoryPass('');
+    const fetchMock = vi.fn();
+    const client = createApiClient(fetchMock, { pass });
+    expect(client.hasPass()).toBe(false);
+    expect(await client.chat(messages)).toMatchObject({ reason: 'no_pass', posted: false });
+    expect(await client.deleteAccess()).toBe('none');
+    expect(pass.get()).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('puts the pass aside before it asks, so a page closed meanwhile still deletes it next time', async () => {
     const pass = memoryPass(A_PASS);
-    const deleting = memoryPass();
-    const seen: (string | null)[] = [];
+    const deleting = memoryDeletions();
+    const seen: unknown[] = [];
     const client = createApiClient(
       async () => {
-        seen.push(pass.get(), deleting.get());
+        seen.push(pass.get(), deleting.list());
         return new Promise<Response>(() => {});
       },
       { pass, deleting },
     );
     void client.deleteAccess();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(seen).toEqual([null, A_PASS]);
+    expect(seen).toEqual([null, [A_PASS]]);
     expect(client.hasPass()).toBe(false);
   });
 
   it('tries the deletions it could not make again, and keeps only those that still fail', async () => {
     const OTHER = 'r'.repeat(43);
-    const deleting = memoryPass(`${A_PASS} ${OTHER}`);
+    const deleting = memoryDeletions([A_PASS, OTHER, 'not-a-pass']);
     const fetchMock = vi.fn(async (_url: string, init?: RequestInit) =>
       new Headers(init?.headers).get('authorization') === `Bearer ${A_PASS}`
         ? new Response(null, { status: 204 })
@@ -403,13 +416,66 @@ describe('the access pass', () => {
     );
     const client = createApiClient(fetchMock, { pass: memoryPass(), deleting });
     await client.finishDeletions();
+    // Something that is not a pass is dropped without being sent.
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(deleting.get()).toBe(OTHER);
-    // Nothing that is not a pass is ever sent.
-    const junk = memoryPass('not-a-pass');
-    const none = vi.fn();
-    await createApiClient(none, { pass: memoryPass(), deleting: junk }).finishDeletions();
-    expect(none).not.toHaveBeenCalled();
+    expect(deleting.list()).toEqual([OTHER]);
+  });
+
+  it('deletes, instead of using, a pass whose form was overtaken by a deletion or an erase', async () => {
+    const pass = memoryPass();
+    const deleting = memoryDeletions();
+    const resets = memoryPass();
+    let answer: (response: Response) => void = () => {};
+    const calls: string[] = [];
+    const client = createApiClient(
+      (url, init) => {
+        calls.push(`${init?.method ?? 'GET'} ${url}`);
+        if (init?.method === 'POST')
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      },
+      { pass, deleting, resets },
+    );
+    const sending = client.requestAccess(ANSWERS);
+    // Erased while the form is on its way, before this browser held any pass.
+    expect(await client.deleteAccess()).toBe('none');
+    answer(new Response(JSON.stringify({ pass: A_PASS, messagesPerDay: 20 }), { status: 201 }));
+    expect(await sending).toEqual({ ok: false, reason: 'failed' });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pass.get()).toBeNull();
+    expect(calls).toEqual(['POST /api/access', 'DELETE /api/access']);
+    expect(deleting.list()).toEqual([]);
+  });
+
+  it('keeps the pass another tab got while the form was on its way, and deletes the second one', async () => {
+    const pass = memoryPass();
+    const deleting = memoryDeletions();
+    const deleted: string[] = [];
+    const client = createApiClient(
+      async (_url, init) => {
+        if (init?.method === 'DELETE') {
+          deleted.push(new Headers(init.headers).get('authorization') ?? '');
+          return new Response(null, { status: 204 });
+        }
+        pass.set(OTHER_PASS);
+        return new Response(JSON.stringify({ pass: A_PASS, messagesPerDay: 20 }), { status: 201 });
+      },
+      { pass, deleting },
+    );
+    expect(await client.requestAccess(ANSWERS)).toEqual({ ok: true, messagesPerDay: 20 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pass.get()).toBe(OTHER_PASS);
+    expect(deleted).toEqual([`Bearer ${A_PASS}`]);
+  });
+
+  it('gives up on a status check that does not answer in time', async () => {
+    const hanging = (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) =>
+        init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))),
+      );
+    expect(await createApiClient(hanging, { accessTimeoutMs: 20 }).health()).toBeNull();
   });
 
   it('keeps a pass another tab put in place while the status check was on its way', async () => {
