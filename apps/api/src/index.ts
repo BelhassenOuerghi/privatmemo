@@ -49,7 +49,7 @@ const DEFAULT_TOTAL = 3000;
  * Access forms per network per UTC day, and for everyone together, so a script cannot fill the table.
  * For forms an IPv6 network is a /48, which one customer is often given whole, not a /64.
  */
-const FORMS_PER_NETWORK = 5;
+const DEFAULT_FORMS_PER_NETWORK = 5;
 const FORMS_TOTAL = 500;
 
 function limits(env: Env) {
@@ -57,6 +57,7 @@ function limits(env: Env) {
     perVisitor: parseLimit(env.DAILY_LIMIT_PER_VISITOR, DEFAULT_PER_VISITOR),
     total: parseLimit(env.DAILY_LIMIT_TOTAL, DEFAULT_TOTAL),
     perPass: parseLimit(env.DAILY_MESSAGES_PER_PASS, DEFAULT_MESSAGES_PER_PASS),
+    formsPerNetwork: parseLimit(env.DAILY_FORMS_PER_NETWORK, DEFAULT_FORMS_PER_NETWORK),
   };
 }
 
@@ -67,12 +68,12 @@ function counter(request: Request, env: Env) {
   const ip = request.headers.get('cf-connecting-ip');
   const address = subscriberKey(ip);
   const network = subscriberKey(ip, 3);
-  const { perVisitor, total } = limits(env);
+  const { perVisitor, total, formsPerNetwork } = limits(env);
   return {
     take: (): Promise<QuotaResult> => stub.take(address, perVisitor, total),
     peek: (): Promise<QuotaResult> => stub.peek(address, perVisitor, total),
     refund: (): Promise<void> => stub.refund(address),
-    takeForm: (): Promise<QuotaResult> => stub.take(network, FORMS_PER_NETWORK, FORMS_TOTAL, 'form'),
+    takeForm: (): Promise<QuotaResult> => stub.take(network, formsPerNetwork, FORMS_TOTAL, 'form'),
   };
 }
 

@@ -297,6 +297,12 @@ describe('POST /api/access', () => {
     expect(await full.json()).toMatchObject({ reason: 'total' });
   });
 
+  it('takes the number of forms a network may send from the configuration', async () => {
+    const { post } = setup({ DAILY_FORMS_PER_NETWORK: '1' });
+    expect((await post('/api/access', ANSWERS)).status).toBe(201);
+    expect((await post('/api/access', ANSWERS)).status).toBe(429);
+  });
+
   it('answers 405 to other methods, naming the two it takes', async () => {
     const response = await setup().call('/api/access');
     expect(response.status).toBe(405);

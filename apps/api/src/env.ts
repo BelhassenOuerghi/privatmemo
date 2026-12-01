@@ -33,4 +33,6 @@ export interface Env {
 
   /** Messages one access pass allows per UTC day. A whole number; zero stops new replies. */
   DAILY_MESSAGES_PER_PASS?: string;
+  /** Access forms one network may send per UTC day (5 unless set). */
+  DAILY_FORMS_PER_NETWORK?: string;
 }
