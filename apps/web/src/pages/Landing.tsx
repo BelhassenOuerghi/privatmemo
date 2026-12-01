@@ -264,8 +264,8 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <span className="status-tag done">Built</span>
               <h3>Runs at zero cost</h3>
               <p>
-                Storage runs in the browser. Replies go through free model providers with automatic fallback
-                and a daily quota.
+                Storage runs in the browser. Replies come from a free model provider, with automatic fallback
+                to others where they are configured, and a daily quota.
               </p>
             </div>
             <div>

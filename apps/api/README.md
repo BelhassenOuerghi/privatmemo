@@ -63,13 +63,18 @@ On the configured model, with one prompt:
 - **Requests stall.** Allowed to wait, 2 of 14 took nine seconds or more before the response began, one of them more than 25. Through this API, 3 of 21 chat requests had no first word after 15 seconds: two were given up on and one answered after 17. The 21 include the three of the first conversation that was tried, where the stall was first seen.
 - **The option was never seen to act.** With it, 28 of 28 responses began within a second and none was refused. Refusing is all the option does, so the difference from the 14 can be chance.
 - **A response that has begun can still be slow.** In both groups some replies took several seconds, up to about twelve, to produce their first word.
-- **On the deployed Worker no stall was seen.** Later the same night, around midnight UTC, the 21 replies observed over eight short sessions on the live site all began within about a second and were complete in under two. That is another hour and another path, with no local Worker in between. It does not show that the stalls above came from running locally, or that they will not happen there.
 
 On another model, `@cf/meta/llama-4-scout-17b-16e-instruct`:
 
 - **The option refused requests that would have been served.** Sent in turn, six requests without the option all began within a third of a second, and three of the six with it were refused with `429`. In an earlier run eight of eight with the option were refused, in about a tenth of a second each.
 
 That is the reason for the rule. Where nobody can take over, the option can only turn a request that might be served into a scripted reply.
+
+### On the deployed Worker
+
+After the deploy that connected the model, in about an hour and a half around midnight UTC on the night of 30 November 2026, the 21 replies observed over eight short conversations on the live site were all written by the model, each complete in under two seconds. No stall was seen.
+
+That is another hour and another path, with no local Worker in between. It does not show that the stalls above came from running locally, or that they will not happen on the deployed Worker.
 
 ### What a visitor waits
 
