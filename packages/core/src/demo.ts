@@ -22,7 +22,12 @@ function joinList(items: readonly string[]): string {
   return `${parts.slice(0, -1).join('; ')}; and ${parts[parts.length - 1]}`;
 }
 
-export const DEMO_NOTICE = 'This is a scripted reply, because no language model answered.';
+/**
+ * Said at the end of every scripted reply. It gives no reason, because the reasons differ and only the
+ * Inspector knows which one applies: no pass yet, nothing configured, a server out of reach, or a
+ * provider that received the prompt and did not answer.
+ */
+export const DEMO_NOTICE = 'This is a scripted reply, written on this device, not by a language model.';
 
 export function demoReply({ userName, saved, used }: DemoReplyInput): string {
   const name = userName.trim();

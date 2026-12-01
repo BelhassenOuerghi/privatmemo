@@ -374,12 +374,13 @@ describe('what the Inspector says was sent', () => {
 
 describe('honest copy', () => {
   it('does not say that no model was called, or that none is connected, when one may have received the prompt', () => {
-    // A scripted reply can follow a prompt that a provider received and did not answer.
+    // A scripted reply can follow a prompt that a provider received and did not answer, or come before
+    // any request at all, when the browser has no pass. Its own note says what it is, not why.
     const html = render('/app');
     expect(html).toContain('no model reply');
     expect(html).not.toContain('no model call');
-    expect(DEMO_NOTICE).toMatch(/no language model answered/);
-    expect(DEMO_NOTICE).not.toMatch(/connected/);
+    expect(DEMO_NOTICE).toMatch(/scripted reply, written on this device, not by a language model/);
+    expect(DEMO_NOTICE).not.toMatch(/because|connected|called|answered/);
   });
 
   it('calls a provider configured, not ready or connected, since the server does not try it', () => {
