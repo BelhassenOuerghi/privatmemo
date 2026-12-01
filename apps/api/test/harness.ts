@@ -4,7 +4,9 @@
  */
 import { type ChatEvent, decodeEvent } from '@privatmemo/core';
 import { vi } from 'vitest';
+import { newPass, passHash } from '../src/access';
 import type { Env } from '../src/env';
+import { utcDay } from '../src/http';
 import worker from '../src/index';
 import { Quota } from '../src/quota';
 import { fakeD1 } from './stubs/d1';
@@ -55,12 +57,34 @@ export function setup(vars: Partial<Env> = {}) {
     },
     ...vars,
   } as unknown as Env;
-  const call = (path: string, init: RequestInit & { ip?: string } = {}) => {
+  /**
+   * Requests to a model need a pass. Unless a test sends its own, or says `pass: false`, it gets this
+   * one: known to the database, and already used for ten of its twenty replies today, so that a test
+   * of extraction need not send a reply first. Tests of passes themselves (access.test.ts) send their own.
+   */
+  let seeded: Promise<string> | undefined;
+  const knownPass = () => {
+    seeded ??= (async () => {
+      const pass = newPass();
+      d1.sqlite
+        .prepare(
+          `INSERT INTO access (pass_hash, email, heard_from, wants_to_test, created_at, day, replies)
+           VALUES (?1, 'test@example.org', 'tests', 'tests', ?2, ?3, 10)`,
+        )
+        .run(await passHash(pass), new Date().toISOString(), utcDay());
+      return pass;
+    })();
+    return seeded;
+  };
+  const call = async (path: string, init: RequestInit & { ip?: string; pass?: false } = {}) => {
     const headers = new Headers(init.headers);
     if (init.ip) headers.set('cf-connecting-ip', init.ip);
+    const toModel = path === '/api/chat' || path === '/api/extract';
+    if (toModel && init.pass !== false && !headers.has('authorization'))
+      headers.set('authorization', `Bearer ${await knownPass()}`);
     return worker.fetch(new Request(`${ORIGIN}${path}`, { ...init, headers }) as never, env);
   };
-  const post = (path: string, body: unknown, extra: RequestInit & { ip?: string } = {}) =>
+  const post = (path: string, body: unknown, extra: RequestInit & { ip?: string; pass?: false } = {}) =>
     call(path, { method: 'POST', body: JSON.stringify(body), ...extra });
   return { env, storage, quota, assets, days, call, post, sqlite: d1.sqlite };
 }

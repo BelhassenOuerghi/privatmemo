@@ -101,6 +101,12 @@ export function Inspector({
               Nothing was sent: the server could not be reached, so the reply was scripted on this device.
             </p>
           )}
+          {inspection.delivery === 'no-pass' && (
+            <p className="note">
+              Nothing was sent: this browser held no pass from the access form, so the reply was scripted on
+              this device.
+            </p>
+          )}
           {inspection.sent && (
             <div>
               <div className="sent-row">

@@ -43,8 +43,18 @@ export function Shell({
   nav: NavEntry[];
   children: ReactNode;
 }) {
-  const { data, busy, health, selectCompanion, setTourStep, eraseEverything, startRecall, tab, takeOver } =
-    useApp();
+  const {
+    data,
+    busy,
+    health,
+    hasPass,
+    selectCompanion,
+    setTourStep,
+    eraseEverything,
+    startRecall,
+    tab,
+    takeOver,
+  } = useApp();
   // The shell is only shown inside the app, so this is where the sentence model starts loading
   // and where this tab asks to be the one in use.
   useEffect(() => startRecall(), [startRecall]);
@@ -67,7 +77,9 @@ export function Shell({
 
   const step = profile.tourStep;
   const tour = TOUR[step];
-  const quota = health?.quota;
+  // What limits this visitor is the pass: its messages today, of how many a day.
+  const perDay = health?.access?.messagesPerDay;
+  const left = health?.access?.pass?.valid ? health.access.pass.remaining : undefined;
 
   const goToStep = (next: number) => {
     void setTourStep(next);
@@ -78,10 +90,12 @@ export function Shell({
   const erase = () => {
     if (
       window.confirm(
-        'This deletes your profile, conversations and memories from this browser. It cannot be undone.',
+        'This deletes your profile, conversations and memories from this browser, and your answers to the access form from the server. It cannot be undone.',
       )
     ) {
-      void eraseEverything().then(() => navigate('/'));
+      void eraseEverything().then((erased) => {
+        if (erased) navigate('/');
+      });
     }
   };
 
@@ -139,14 +153,16 @@ export function Shell({
         </div>
 
         <div className="sidebar-card">
-          Free requests left today
-          {quota ? (
+          Model messages left today
+          {!hasPass ? (
+            <strong style={{ marginTop: 8 }}>No free credits yet</strong>
+          ) : left !== undefined && perDay ? (
             <>
               <div className="meter">
-                <span style={{ width: `${Math.round((quota.remaining / quota.perVisitorPerDay) * 100)}%` }} />
+                <span style={{ width: `${Math.round((left / perDay) * 100)}%` }} />
               </div>
               <strong>
-                {quota.remaining} of {quota.perVisitorPerDay}
+                {left} of {perDay}
               </strong>
             </>
           ) : (

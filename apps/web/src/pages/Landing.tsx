@@ -211,7 +211,9 @@ export function Landing({ onStart }: { onStart: () => void }) {
           <h3 style={{ fontSize: 28, fontWeight: 600 }}>Where does my data go?</h3>
           <p style={{ marginTop: 14, maxWidth: 760, color: '#3A4354' }}>
             Your memory stays on your device, and we never store your conversations. There is no account: your
-            profile lives in this browser.
+            profile lives in this browser. For replies from a model, a short form asks for your email, how you
+            heard of PrivatMemo and what you want to test. Those answers are kept for a year, and nobody will
+            email you.
           </p>
           <div className="modes">
             <div className="mode">
@@ -222,9 +224,15 @@ export function Landing({ onStart }: { onStart: () => void }) {
                 <dt>Your memory</dt>
                 <dd>Stays on this device</dd>
                 <dt>To write a reply</dt>
-                <dd>Your message and the few memories it needs go to an AI provider</dd>
+                <dd>
+                  Once this browser has free credits from the access form, your message and the few memories
+                  it needs go to an AI provider
+                </dd>
                 <dt>What we keep</dt>
-                <dd>Nothing you write. A daily request counter, by anonymous hash.</dd>
+                <dd>
+                  Nothing you write to a companion. Your answers to the access form, for a year. A daily
+                  request counter, by anonymous hash.
+                </dd>
               </dl>
             </div>
             <div className="mode on-night">
@@ -265,7 +273,7 @@ export function Landing({ onStart }: { onStart: () => void }) {
               <h3>Runs at zero cost</h3>
               <p>
                 Storage runs in the browser. Replies come from a free model provider, with automatic fallback
-                to others where they are configured, and a daily quota.
+                to others where they are configured, and a daily limit for each visitor's free credits.
               </p>
             </div>
             <div>

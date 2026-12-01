@@ -393,12 +393,18 @@ describe('model requests with a pass', () => {
     expect(storage.map.has('total')).toBe(false);
   });
 
-  it('still serves a request that carries no pass, counted against the network only', async () => {
-    answering();
-    const { post } = setup(GROQ);
-    const response = await post('/api/chat', CHAT);
-    expect(response.status).toBe(200);
-    expect(response.headers.get('x-pass-remaining')).toBeNull();
+  it('refuses a request to a model that carries no pass, before any counting', async () => {
+    const fetchMock = answering();
+    const { post, storage } = setup(GROQ);
+    for (const path of ['/api/chat', '/api/extract']) {
+      const response = await post(path, path === '/api/chat' ? CHAT : { message: 'I live in Berlin' }, {
+        pass: false,
+      });
+      expect(response.status).toBe(401);
+      expect(response.headers.get('www-authenticate')).toBe('Bearer');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(storage.map.has('total')).toBe(false);
   });
 
   it('gives the reply back when the network limit refuses it, or when no provider answers', async () => {

@@ -13,6 +13,7 @@ import type { ApiClient, ChatOutcome } from '../src/lib/api';
 import { monotonicClock } from '../src/lib/clock';
 import { type AppContextValue, AppProvider, useApp } from '../src/state';
 import { type AppData, InMemoryStore } from '../src/storage/store';
+import { HAS_PASS } from './fakeAccess';
 
 const embedder = new HashingEmbedder();
 
@@ -52,11 +53,11 @@ function Grab({ onValue }: { onValue: (value: AppContextValue) => void }) {
 }
 
 /** Renders the provider once and hands back its actions, backed by a store that holds the same data. */
-async function setup(chat: ApiClient['chat']) {
+async function setup(chat: ApiClient['chat'], more: Partial<ApiClient> = {}) {
   const store = new InMemoryStore();
   const data = initial();
   await store.replaceAll(data);
-  const api: ApiClient = { chat, extract: async () => [], health: async () => null };
+  const api: ApiClient = { ...HAS_PASS, chat, extract: async () => [], health: async () => null, ...more };
   let captured: AppContextValue | null = null;
   renderToString(
     <AppProvider
@@ -232,7 +233,12 @@ describe('how memories are found', () => {
       embed: (texts) => embedder.embed(texts),
     };
     const embedders = createEmbedderSwitch(embedder, async () => model);
-    const api: ApiClient = { chat: async () => reply, extract: async () => [], health: async () => null };
+    const api: ApiClient = {
+      ...HAS_PASS,
+      chat: async () => reply,
+      extract: async () => [],
+      health: async () => null,
+    };
     let captured: AppContextValue | null = null;
     renderToString(
       <AppProvider services={{ store, api, embedders, activity: sharedActivity().tab() }} initialData={data}>
@@ -273,6 +279,7 @@ describe('two tabs of the same browser', () => {
     await store.replaceAll(data);
     const browser = sharedActivity();
     const client: ApiClient = {
+      ...HAS_PASS,
       chat: async () => reply,
       extract: async () => [],
       health: async () => null,
@@ -440,5 +447,43 @@ describe('two tabs of the same browser', () => {
     // so the check here is that nothing throws and the tab is simply paused).
     await expect(replying).resolves.toBeUndefined();
     expect(first.activity.status()).toBe('elsewhere');
+  });
+});
+
+describe('the access form', () => {
+  it('stops using the pass and erases this browser without waiting for the server', async () => {
+    // A server that never answers: the erase must not wait on it.
+    const deleteAccess = vi.fn(() => new Promise<never>(() => {}));
+    const { app, store } = await setup(async () => reply, { deleteAccess });
+    expect(await app.eraseEverything()).toBe(true);
+    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect((await store.load()).profile).toBeNull();
+    expect((await store.load()).memories).toEqual([]);
+  });
+
+  it('still stops using the pass when erasing this browser fails, and says it failed', async () => {
+    const deleteAccess = vi.fn(async () => 'later' as const);
+    const { app, store } = await setup(async () => reply, { deleteAccess });
+    store.clear = async () => {
+      throw new Error('storage refused');
+    };
+    expect(await app.eraseEverything()).toBe(false);
+    expect(deleteAccess).toHaveBeenCalledOnce();
+    expect((await store.load()).profile).not.toBeNull();
+  });
+
+  it('sends the form and deletes the answers through the API', async () => {
+    const requestAccess = vi.fn(async () => ({ ok: true as const, messagesPerDay: 20 }));
+    const deleteAccess = vi.fn(async () => 'later' as const);
+    const { app } = await setup(async () => reply, { requestAccess, deleteAccess });
+    const answers = { email: 'ada@example.org', heardFrom: 'A talk', wantsToTest: 'Recall' };
+    expect(await app.requestAccess(answers)).toEqual({ ok: true, messagesPerDay: 20 });
+    expect(requestAccess).toHaveBeenCalledWith(answers);
+    expect(await app.deleteAccess()).toBe('later');
+  });
+
+  it('reports whether this browser holds a pass', async () => {
+    expect((await setup(async () => reply)).app.hasPass).toBe(true);
+    expect((await setup(async () => reply, { hasPass: () => false })).app.hasPass).toBe(false);
   });
 });
