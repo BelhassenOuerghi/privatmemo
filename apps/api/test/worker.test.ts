@@ -1,89 +1,6 @@
-import { type ChatEvent, decodeEvent } from '@privatmemo/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { Env } from '../src/env';
-import worker from '../src/index';
 import { Quota } from '../src/quota';
-
-const ORIGIN = 'https://privatmemo.example';
-
-/** The parts of Durable Object storage that `Quota` uses, backed by a Map. */
-function fakeStorage() {
-  const map = new Map<string, unknown>();
-  let alarm: number | null = null;
-  return {
-    map,
-    alarmTime: () => alarm,
-    async get(key: string) {
-      return map.get(key);
-    },
-    async put(entries: Record<string, unknown>) {
-      for (const [key, value] of Object.entries(entries)) map.set(key, value);
-    },
-    async getAlarm() {
-      return alarm;
-    },
-    async setAlarm(time: number) {
-      alarm = time;
-    },
-    async deleteAll() {
-      map.clear();
-      alarm = null;
-    },
-  };
-}
-
-function setup(vars: Partial<Env> = {}) {
-  const storage = fakeStorage();
-  const quota = new Quota({ storage } as never, {} as never);
-  const assets = vi.fn(async () => new Response('<html>app</html>'));
-  const days: string[] = [];
-  const env = {
-    ASSETS: { fetch: assets },
-    QUOTA: {
-      idFromName: (name: string) => {
-        days.push(name);
-        return name;
-      },
-      get: () => quota,
-    },
-    ...vars,
-  } as unknown as Env;
-  const call = (path: string, init: RequestInit & { ip?: string } = {}) => {
-    const headers = new Headers(init.headers);
-    if (init.ip) headers.set('cf-connecting-ip', init.ip);
-    return worker.fetch(new Request(`${ORIGIN}${path}`, { ...init, headers }) as never, env);
-  };
-  const post = (path: string, body: unknown, extra: RequestInit & { ip?: string } = {}) =>
-    call(path, { method: 'POST', body: JSON.stringify(body), ...extra });
-  return { env, storage, quota, assets, days, call, post };
-}
-
-const GROQ = { GROQ_API_KEY: 'gk', GROQ_MODEL: 'groq-model' };
-const CHAT = { messages: [{ role: 'user', content: 'Hello' }] };
-
-function upstream(lines: string[]): Response {
-  const encoder = new TextEncoder();
-  return new Response(
-    new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const line of lines) controller.enqueue(encoder.encode(`data: ${line}\n\n`));
-        controller.close();
-      },
-    }),
-    { status: 200 },
-  );
-}
-
-const delta = (text: string) => JSON.stringify({ choices: [{ delta: { content: text } }] });
-
-async function events(response: Response): Promise<ChatEvent[]> {
-  const text = await response.text();
-  return text
-    .split('\n\n')
-    .filter((block) => block.startsWith('data: '))
-    .map((block) => decodeEvent(block.slice(6)))
-    .filter((event): event is ChatEvent => event !== null);
-}
+import { CHAT, delta, events, fakeStorage, GROQ, setup, upstream } from './harness';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -475,6 +392,18 @@ describe('POST /api/extract', () => {
 });
 
 describe('Quota', () => {
+  it('counts forms apart from requests, and refunds each kind under its own keys', async () => {
+    const storage = fakeStorage();
+    const quota = new Quota({ storage } as never, {} as never);
+    await quota.take('203.0.113.7', 5, 500, 'form');
+    await quota.take('203.0.113.7', 60, 3000);
+    expect(storage.map.get('forms')).toBe(1);
+    expect(storage.map.get('total')).toBe(1);
+    await quota.refund('203.0.113.7', 'form');
+    expect(storage.map.get('forms')).toBe(0);
+    expect(storage.map.get('total')).toBe(1);
+  });
+
   it('counts per visitor and stops at the limit', async () => {
     const storage = fakeStorage();
     const quota = new Quota({ storage } as never, {} as never);

@@ -12,6 +12,11 @@ export function json(body: unknown, status = 200, headers: Record<string, string
   });
 }
 
+/** An empty answer, for a request that succeeded with nothing to say. */
+export function noContent(): Response {
+  return new Response(null, { status: 204, headers: BASE_HEADERS });
+}
+
 export const STREAM_HEADERS = {
   ...BASE_HEADERS,
   'content-type': 'text/event-stream; charset=utf-8',
@@ -123,9 +128,10 @@ export function parseLimit(value: string | undefined, fallback: number): number 
  * The part of a network address that identifies one subscriber, used as the
  * quota key. An IPv4 address is used whole. An IPv6 address is cut to its /64
  * prefix, because one subscriber is normally given a whole /64 and could
- * otherwise claim a fresh allowance from each of its addresses.
+ * otherwise claim a fresh allowance from each of its addresses. `ipv6Groups`
+ * cuts it shorter: 3 groups is a /48, which is what one customer is often given.
  */
-export function subscriberKey(address: string | null): string {
+export function subscriberKey(address: string | null, ipv6Groups = 4): string {
   const ip = (address ?? '').trim().toLowerCase();
   if (ip === '') return 'local';
   const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
@@ -139,9 +145,9 @@ export function subscriberKey(address: string | null): string {
     ? [...left, ...new Array<string>(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right]
     : left;
   return `${groups
-    .slice(0, 4)
+    .slice(0, ipv6Groups)
     .map((group) => group.replace(/^0+(?=.)/, ''))
-    .join(':')}::/64`;
+    .join(':')}::/${ipv6Groups * 16}`;
 }
 
 /** UTC calendar day, used as the quota window: "2026-11-29". */

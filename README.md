@@ -120,7 +120,7 @@ PrivatMemo does not claim that nothing leaves your device: in the standard mode 
 
 ## Run it locally
 
-Requires Node 22.12 or later (CI uses 24) and pnpm.
+Requires Node 22.13 or later (CI uses 24) and pnpm.
 
 ```bash
 pnpm install
@@ -150,6 +150,8 @@ pnpm build
 pnpm --filter @privatmemo/api run deploy
 ```
 
+The deploy also applies the database migrations. The D1 database is named by its id in `apps/api/wrangler.jsonc`; a copy deployed to another account creates its own first ([how](apps/api/README.md#deploying)).
+
 A deployment needs nothing else to answer with a model. The Worker reaches Cloudflare Workers AI through a binding, so there is no key to create or store. On the Workers Free plan the daily allowance has no paid use beyond it, so it cannot cost anything; on a paid plan, use beyond the allowance is billed. With the configured model the allowance came to roughly 240 to 310 messages a day in the cases that were measured ([what they were](apps/api/README.md#the-free-allowance-of-workers-ai)). The model is `WORKERS_AI_MODEL` in `apps/api/wrangler.jsonc`. Leaving it empty turns Workers AI off, and replies are then scripted.
 
 Groq and OpenRouter are optional. Groq is tried before Workers AI and OpenRouter after it. Each needs its model id in `wrangler.jsonc` (`GROQ_MODEL` is empty by default) and its key stored as a secret:
@@ -158,7 +160,7 @@ Groq and OpenRouter are optional. Groq is tried before Workers AI and OpenRouter
 pnpm --filter @privatmemo/api exec wrangler secret put GROQ_API_KEY
 ```
 
-After that, a push to `main` deploys automatically once CI has passed, provided the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. Without them the deploy job reports that it is not configured and stops.
+After that, a push to `main` deploys automatically once CI has passed, provided the repository has the `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets. The token needs the Workers Scripts Edit and D1 Edit permissions. Without them the deploy job reports that it is not configured and stops.
 
 ## Repository layout
 
